@@ -19,13 +19,14 @@ right; serialization does not reverse either hand.
 
 ## Shared text codec
 
-Declarations are in [state_codec.hpp](../include/transport/detail/state_codec.hpp),
-with implementation in [state_codec.cpp](../src/transport/state_codec.cpp).
-The header is under `transport/detail/`, not directly under `transport/`.
+Declarations are in [glove_text.hpp](../include/codec/glove_text.hpp),
+with implementation in [glove_text.cpp](../src/codec/glove_text.cpp).
+C++ operations use `codec::json` and `codec::text`; domain types use `glove`.
+Both codecs belong to `codec/`; TCP framing and UDP envelopes remain protocol-specific.
 
 | Function/type | Purpose |
 |---|---|
-| `HandState` | Physical `Hand` and five-value `state` array |
+| `HandState` | Domain snapshot from `glove/glove.hpp`: physical `Hand` and five-value `state` array |
 | `serializeHandState()` | Produces a five-finger hand payload |
 | `parseHandState()` | Validates and returns a `HandState` |
 | `serializeState()` | Produces a combined ten-value payload |
@@ -60,14 +61,14 @@ do not append or strip LF. They contain no sample index or timestamp.
 Example inside a component's `main()`:
 
 ```cpp
-#include <transport/detail/state_codec.hpp>
+#include <codec/glove_text.hpp>
 
 // Inside main():
 const std::string line = "[1,0,1,0,0,0,0,0,1,0]";
-auto state = parseState(line);
-auto payload = serializeState(state);
-auto hand = parseHandState("S5 L 10100");
-auto handPayload = serializeHandState(hand);
+auto state = codec::text::parseState(line);
+auto payload = codec::text::serializeState(state);
+auto hand = codec::text::parseHandState("S5 L 10100");
+auto handPayload = codec::text::serializeHandState(hand);
 (void)payload;
 (void)handPayload;
 ```
@@ -78,7 +79,7 @@ alongside your own component:
 ```sh
 mkdir -p build
 c++ -std=c++20 -Wall -Wextra -Wpedantic -Iinclude \
-    path/to/component_main.cpp src/transport/state_codec.cpp \
+    path/to/component_main.cpp src/codec/glove_text.cpp \
     -o build/codec-demo
 ```
 
@@ -94,7 +95,7 @@ receivers before senders. Node names are independent of socket roles: Glover
 Client is a TCP server, and relay Primary is both a server and a sender.
 
 TCP is an ordered byte stream. One read can contain part of a frame or several
-frames. `tcp_detail::LineFramer` accumulates bytes and delivers a callback for
+frames. `transport::tcp::LineFramer` accumulates bytes and delivers a callback for
 each LF-delimited frame, excluding LF. It preserves CR and other non-LF bytes
 and delivers empty frames; node codecs reject these when they are invalid state
 payloads. A CRLF-terminated state retains CR and therefore fails codec parsing.
@@ -196,7 +197,8 @@ instance among concurrent callers. System errors retain their codes through
 `std::system_error`; invalid configuration uses `std::invalid_argument`, and
 timeout/short-send errors use `std::runtime_error`. Transport emits no diagnostics.
 A 4096-byte datagram may require IP fragmentation on a real network.
-Standalone callers compile `src/transport/udp/sender.cpp` and `receiver.cpp`
+Standalone callers compile `src/transport/udp/sender.cpp`, `src/transport/udp/receiver.cpp`,
+`src/transport/udp/endpoint.cpp`, and `src/transport/socket.cpp`
 with the C++20/include/SDK settings above; no external library is needed for UDP.
 
 ### Ordering and pairing
@@ -273,34 +275,15 @@ repeatable, can cancel a not-yet-started run, and is not signal-safe. It does no
 interrupt application callbacks. Stop and join a caller-owned run thread before
 destroying the server; destruction alone is not thread coordination.
 
-### Application placement and session semantics
+### Application boundary
 
-Glover's **Client node** registers `GET /health`, `GET /gloves`, and
-`POST /gloves`. These are application operations, not generic transport
-primitives. Primary and Secondary use generic HTTP clients; they do not add
-glove logic to the transport classes.
-
-HTTP uses indexed submissions and in-memory acceptance acknowledgments. GET
-provides latest-state inspection, not a queue. The [HTTP API reference](api.md)
-is authoritative for schemas, validation, pairing, concurrency, session completion,
-and shutdown. [CLI](cli.md) defines configuration; [testing](testing.md) provides
-reproducible workflows. A 204 does not imply durable storage or recognition.
-
-## JSON codec boundary
-
-`glove_json` in [glove_json.hpp](../include/codec/glove_json.hpp) and
-[glove_json.cpp](../src/codec/glove_json.cpp) uses the vendored JSON parser and
-performs no network I/O. `parse()` validates incoming application submissions,
-including field sets, role/hand values, integer indices, five-element integer
-binary arrays, duplicate keys, and excessive nesting.
-
-Primary serializes through `combinedSubmission()` or `individual()`; Secondary
-uses `individual()`. Client parses POSTs and uses `combined()` or `individual()`
-for inspection responses. Combined inspection and combined submission are
-distinct representations; the latter includes sender role/hand identity.
-`isJsonContentType()` and `roleFilter()` validate application media-type/query
-rules. The node, not the codec, enforces session mode, duplicates, mapping,
-completion, and storage. Existing TCP/UDP text formats remain unchanged.
+Client registers `/health` and `/gloves`; generic HTTP classes own no glove state.
+The [JSON codec](../src/codec/glove_json.cpp) validates/serializes payloads without
+network I/O. `sessions::HttpSession` enforces submission mode, role/hand mapping,
+and state storage. Client owns HTTP handling and listener lifecycle.
+[API](api.md) owns schemas, validation, statuses, finite pairing and streaming
+replacement. Streaming changes no TCP/UDP wire format or generic HTTP behavior.
+A POST 204 means in-memory acceptance, not durability or recognition delivery.
 
 ## Transport comparison
 
@@ -309,8 +292,8 @@ completion, and storage. Existing TCP/UDP text formats remain unchanged.
 | Communication model | Connected ordered byte stream | Unconnected datagrams | Request/response |
 | Framing | LF, added by caller | Datagram boundary plus node envelope | HTTP framing; JSON body |
 | Sample identity | Accepted position in relay | Explicit envelope index | Explicit JSON index |
-| Ordering | Byte order preserved per connection | Arrival may reorder; Client sorts by index | Requests may arrive concurrently; Client pairs/sorts by index |
-| Completion | Client: clean EOF; relay: five plus EOF | Five unique indices within deadline | Five complete indexed states; server lifetime configured separately |
+| Ordering | Byte order preserved per connection | Arrival may reorder; Client sorts by index | Concurrent; finite pairs/sorts by index, stream selects latest commit |
+| Completion | Client: clean EOF; relay: five plus EOF | Five unique indices within deadline | Finite: five complete states; stream: no completion until stop/error |
 | Acknowledgment | No application acknowledgment | None | 204 for in-memory submission acceptance |
 | Errors | Exceptions; partial output possible | Exceptions/deadline; no partial Client batch | HTTP errors or transport exceptions; no partial Client batch |
 | Glover usage | Combined delivery and hand relay | Indexed hand/combined delivery | Combined delivery, TCP/UDP relay output, direct individual submissions, inspection |
@@ -319,17 +302,19 @@ completion, and storage. Existing TCP/UDP text formats remain unchanged.
 
 There is no production device discovery, authentication, automatic reconnection,
 application TCP acknowledgment, or UDP retransmission/source filtering. Fixed
-five-sample UDP/HTTP indices are not a continuous hardware-streaming contract.
+five-sample UDP and finite HTTP sessions do not provide continuous streaming.
+Explicit combined HTTP streaming reuses indices, but needs producer ordering
+and recognition polling agreement before hardware integration.
 There are no session identifiers, persistent storage, or cross-process rollback.
-These boundaries describe the current simulation scope; they do not specify
-future hardware behavior.
+These limits remain relevant to production HTTP: bounded snapshot qualification
+does not prove physical sensor synchronization or delivery of every transition.
 
 ## Source references and related documentation
 
-- TCP: [client](../src/transport/tcp/client.cpp), [server](../src/transport/tcp/server.cpp), [framer](../include/transport/tcp/detail/framing.hpp).
-- UDP: [sender](../src/transport/udp/sender.cpp), [receiver](../src/transport/udp/receiver.cpp), [envelope header](../include/transport/udp/detail/udp_envelope.hpp), [envelope implementation](../src/transport/udp/udp_envelope.cpp).
+- TCP: [client](../src/transport/tcp/client.cpp), [server](../src/transport/tcp/server.cpp), [framer](../include/transport/tcp/framing.hpp).
+- UDP: [sender](../src/transport/udp/sender.cpp), [receiver](../src/transport/udp/receiver.cpp), [envelope header](../include/transport/udp/envelope.hpp), [envelope implementation](../src/transport/udp/envelope.cpp).
 - HTTP: [client header](../include/transport/http/client.hpp), [server header](../include/transport/http/server.hpp), [client implementation](../src/transport/http/client.cpp), [server implementation](../src/transport/http/server.cpp).
-- Node semantics: [Primary](../src/nodes/primary.cpp), [Secondary](../src/nodes/secondary.cpp), [Client](../src/nodes/client.cpp).
+- Node semantics: [Primary](../src/nodes/primary.cpp), [Secondary](../src/nodes/secondary.cpp), [Client](../src/nodes/client.cpp), [HTTP session state](../src/sessions/http.cpp).
 - Defaults: [node configuration](../include/nodes/network.hpp), [Primary declarations](../include/nodes/primary.hpp), [Client declarations](../include/nodes/client.hpp), [CLI parser](../src/cli/parser.cpp).
 - Dependency provenance: [cpp-httplib](../third_party/cpp-httplib/README.md), [nlohmann/json](../third_party/nlohmann/README.md).
 

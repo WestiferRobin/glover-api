@@ -1,15 +1,21 @@
 #include <transport/udp/sender.hpp>
-#include <transport/udp/detail/socket.hpp>
-#include <transport/detail/socket.hpp>
-#include <sys/socket.h>
+
+#include <transport/socket.hpp>
+#include <transport/udp/endpoint.hpp>
+
 #include <cerrno>
+#include <stdexcept>
+#include <sys/socket.h>
 #include <system_error>
+#include <unistd.h>
+
+namespace transport::udp {
 
 UdpSender::UdpSender(const std::string& address, int destinationPort) {
-    const auto endpoint = udp_detail::endpoint(address, destinationPort);
+    const auto endpoint = ::transport::udp::endpoint(address, destinationPort);
     destinationNetworkOrder = endpoint.sin_addr.s_addr;
     portNetworkOrder = endpoint.sin_port;
-    transport_detail::Socket socket(::socket(AF_INET, SOCK_DGRAM, 0));
+    ::transport::Socket socket(::socket(AF_INET, SOCK_DGRAM, 0));
     if (socket.get() < 0) {
         throw std::system_error(errno, std::generic_category(), "UDP socket creation");
     }
@@ -43,3 +49,4 @@ void UdpSender::send(const std::string& message) {
         throw std::runtime_error("UDP short datagram send; not retried");
     }
 }
+} // namespace transport::udp

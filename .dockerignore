@@ -1,0 +1,7 @@
+.git
+build
+Build
+build-*
+**/__pycache__
+.DS_Store
+*.log

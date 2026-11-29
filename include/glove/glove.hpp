@@ -1,27 +1,23 @@
-#ifndef GLOVE_HPP
-#define GLOVE_HPP
+#ifndef GLOVER_GLOVE_GLOVE_HPP
+#define GLOVER_GLOVE_GLOVE_HPP
 
 #include <array>
 #include <cstddef>
 
+namespace glove {
+
 constexpr std::size_t FINGER_COUNT = 5;
 
-enum class GloveRole {
-    Primary,
-    Secondary
-};
+enum class GloveRole { Primary, Secondary };
 
-enum class Hand {
-    Left,
-    Right
-};
+enum class Hand { Left, Right };
 
-enum class Finger : std::size_t {
-    Pinky = 0,
-    Ring = 1,
-    Middle = 2,
-    Index = 3,
-    Thumb = 4
+enum class Finger : std::size_t { Pinky = 0, Ring = 1, Middle = 2, Index = 3, Thumb = 4 };
+
+// A physical-hand snapshot shared by codecs and application nodes.
+struct HandState {
+    Hand hand;
+    std::array<bool, FINGER_COUNT> state;
 };
 
 class Glove {
@@ -45,4 +41,6 @@ public:
     Hand getHand() const;
 };
 
-#endif // GLOVE_HPP
+} // namespace glove
+
+#endif // GLOVER_GLOVE_GLOVE_HPP

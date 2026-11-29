@@ -1,15 +1,20 @@
 #include <transport/udp/receiver.hpp>
-#include <transport/udp/detail/socket.hpp>
-#include <transport/detail/socket.hpp>
-#include <sys/socket.h>
-#include <poll.h>
+
+#include <transport/socket.hpp>
+#include <transport/udp/endpoint.hpp>
+
 #include <array>
 #include <cerrno>
 #include <climits>
+#include <poll.h>
+#include <stdexcept>
+#include <sys/socket.h>
 #include <system_error>
 
+namespace transport::udp {
+
 UdpReceiver::UdpReceiver(const std::string& address, int localPort) {
-    const auto endpoint = udp_detail::endpoint(address, localPort);
+    const auto endpoint = ::transport::udp::endpoint(address, localPort);
     localAddressNetworkOrder = endpoint.sin_addr.s_addr;
     portNetworkOrder = endpoint.sin_port;
 }
@@ -21,7 +26,7 @@ void UdpReceiver::run(std::size_t count, std::chrono::milliseconds timeout,
             "UDP run requires a callback, positive count, and timeout 1..INT_MAX ms");
     }
     const auto deadline = std::chrono::steady_clock::now() + timeout;
-    transport_detail::Socket socket(::socket(AF_INET, SOCK_DGRAM, 0));
+    ::transport::Socket socket(::socket(AF_INET, SOCK_DGRAM, 0));
     if (socket.get() < 0) {
         throw std::system_error(errno, std::generic_category(), "UDP socket creation");
     }
@@ -83,3 +88,4 @@ void UdpReceiver::run(std::size_t count, std::chrono::milliseconds timeout,
         }
     }
 }
+} // namespace transport::udp

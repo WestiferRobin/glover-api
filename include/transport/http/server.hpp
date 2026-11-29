@@ -1,10 +1,12 @@
-#ifndef GLOVER_HTTP_SERVER_HPP
-#define GLOVER_HTTP_SERVER_HPP
+#ifndef GLOVER_TRANSPORT_HTTP_SERVER_HPP
+#define GLOVER_TRANSPORT_HTTP_SERVER_HPP
 
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
+
+namespace transport::http {
 
 struct HttpRequest {
     std::string method;
@@ -55,4 +57,6 @@ public:
     void stop();
 };
 
-#endif // GLOVER_HTTP_SERVER_HPP
+} // namespace transport::http
+
+#endif // GLOVER_TRANSPORT_HTTP_SERVER_HPP

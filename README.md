@@ -1,181 +1,278 @@
 # Glover API
 
-Glover is the C++20 software foundation for the SDSU CS 576 two-glove
-stenography project. It represents physical finger states and communicates them
-between glove nodes and a computer-side Client.
+## Overview
 
-The current implementation is a desktop simulation using five shared mock
-samples. ESP32 sensor acquisition, recognition, and keyboard output are not yet
-integrated. Desktop networking success does not establish hardware compatibility.
+Glover API receives combined glove states from the Primary ESP32 and exposes the
+current snapshot through HTTP GET for the SDSU CS 576 stenography gloves project.
+Production runs as one Docker HTTP server on **port 8000**. Calibration,
+recognition and keyboard output are separate team components.
 
-## Current implementation
+Native mock simulation and TCP/UDP/HTTP desktop workflows remain available.
+**Publication pending:** remote master does not yet contain the delivery files.
+Use the current working checkout now; remote commands below apply after publication.
 
-- `Glove` represents one physical hand; `GlovePair` owns left/right snapshots.
-- Primary combines local and received hand states; Secondary sends its own hand.
-- Client receives and validates states and prints combined ten-finger snapshots.
-- TCP, UDP, and HTTP support the desktop workflows below.
-- Primary can relay TCP/UDP input to HTTP; both gloves can also submit directly
-  to the HTTP Client in individual mode.
-- Text and JSON codecs validate their respective communication contracts.
-- Every mock workflow reuses the five fixtures in `src/mock.cpp`.
+## Prerequisites
 
-See [architecture](docs/architecture.md) for components, ownership, and models.
+Docker installed and running; Bash, Git, curl, standard Unix utilities; network
+access for source/images/packages; and free host port 8000. Check `docker info`.
+Docker compiles C++ internally; no host compiler is needed.
 
-## Requirements
+Local qualification covers macOS ARM64 with Docker Desktop and Debian Linux
+ARM64. Linux AMD64, Windows and physical ESP32 integration are unverified.
+Hosted checks for this delivery remain pending publication.
 
-- A C++20-capable compiler available as `c++`, Make, and a Unix-like shell.
-- POSIX IPv4 sockets and pthread support.
-- On macOS, installed and selected Apple developer tools providing `c++` and
-  `xcrun`; the Makefile selects their SDK through `SDKROOT`.
+## Installation
 
-macOS is the recorded desktop verification platform. Linux is unverified;
-Windows and ESP32 support are not implemented. Network examples use loopback
-and available ports; no external service or sensor is required.
-
-## Build
-
-From the repository root:
+### Installer — after publication
 
 ```bash
-make clean
-make
+bash -o pipefail -c \
+  'curl -fsSL https://raw.githubusercontent.com/WestiferRobin/glover-api/master/install.sh | bash'
 ```
 
-The executable is `build/glove`. `make` builds with C++20, warnings enabled, and
-`-pthread`; vendored dependencies require no package installation. An unchanged
-build does not recompile. To select another compiler, use `make CXX=clang++`.
-`make run` builds when needed and runs the default simulation.
+Files are installed under `${XDG_DATA_HOME:-$HOME/.local/share}/glover-api`.
+The installer retains `source-<SHA>` and `glover-api:<SHA>`, installs `launcher.sh`,
+and updates `glover-api:local`. It prints the resolved source SHA. It does not
+edit `.bashrc`, `.zshrc`, or PATH; repeat installs create no duplicate entries.
+Modified or incomplete retained source is refused rather than overwritten.
 
-## Testing
+### Manual source build
 
-Run from the repository root:
+From the current working checkout:
 
 ```bash
-make test-unit         # Socket-free C++ model, codec, framing, mock and parser tests
-make test-integration  # Loopback transport, HTTP API, CLI and node workflow tests
-make test              # Both suites; run before pushing
+docker build -t glover-api:local .
 ```
 
-The targets build their required executables. Tests need no physical gloves,
-ESP32 devices, external services, or Python packages. In addition to the build
-tools above, integration tests require Python 3, `lsof`, and local IPv4 networking.
-macOS is locally verified; other platforms are not yet verified.
-
-Tests live in `tests/unit/`, `tests/integration/`, and `tests/fixtures/`.
-[Automated testing guidance](docs/testing.md#automated-testing) covers adding
-cases, interpreting failures, prerequisites, and CI. GitHub Actions is configured
-to run `make test` on branch pushes and pull requests; remote execution remains
-to be verified after the workflow is pushed.
-
-## Quickstart
+For a fresh checkout, **after publication**:
 
 ```bash
-./build/glove
+git clone https://github.com/WestiferRobin/glover-api.git
+cd glover-api
+git checkout REPLACE_WITH_PUBLISHED_COMMIT_SHA
+docker build -t glover-api:local .
 ```
 
-Expect five bracketed, comma-separated ten-value snapshots, empty stderr, and
-exit 0. Each line contains the left hand's five values followed by the right
-hand's five values. Compare against the single maintained
-[expected-output reference](docs/testing.md#canonical-output).
+### Optional: inspect and pin the installer
+
+After publication, replace the placeholder with a published full SHA:
 
 ```bash
-./build/glove mock
-./build/glove --help
+glover_ref='REPLACE_WITH_PUBLISHED_COMMIT_SHA'
+curl -fsSL "https://raw.githubusercontent.com/WestiferRobin/glover-api/$glover_ref/install.sh" -o glover-install.sh
+less glover-install.sh
+bash glover-install.sh "$glover_ref"
+rm -- glover-install.sh
 ```
 
-`mock` runs the same local demonstration. Help also accepts `-h`. Bare `primary`
-runs locally; bare `secondary` and `client` are startup smoke tests, not network
-listeners. See [CLI reference](docs/cli.md) for network configuration.
+The argument also accepts a branch or tag; no argument uses mutable `master`.
+A source SHA does not pin mutable Debian base images or packages.
 
-For complete terminal assignments, startup order, commands, expected output,
-exit checks, and shutdown, use [manual verification](docs/testing.md). Run one
-scenario at a time with fresh processes.
+## Running the API
 
-## Communication workflows
+For an installer-based installation:
 
-| Workflow | Data flow |
+```bash
+cd "${XDG_DATA_HOME:-$HOME/.local/share}/glover-api"
+./launcher.sh
+```
+
+For a source build, run `./launcher.sh` from the repository root. It checks health
+and returns the terminal; the container runs detached without hardware, mocks or
+terminal input. No automatic restart policy is configured.
+
+| Default | Value |
 |---|---|
-| Local simulation | Shared mock samples → local pair → output |
-| Two-node TCP | Primary → TCP → Client |
-| Three-node TCP | Secondary → TCP → Primary → TCP → Client |
-| Three-node UDP | Secondary → UDP → Primary → UDP → Client |
-| Two-node HTTP | Primary → HTTP combined submission → Client |
-| TCP-to-HTTP relay | Secondary → TCP → Primary → HTTP → Client |
-| UDP-to-HTTP relay | Secondary → UDP → Primary → HTTP → Client |
-| Direct HTTP | Primary and Secondary → individual HTTP submissions → Client |
+| Image / container | `glover-api:local` / `glover-api` |
+| Bind / published port | `0.0.0.0:8000` / host `8000` → container `8000` |
+| Runtime | Non-root `glover:glover`; combined HTTP streaming |
+| Filesystem | Read-only root; writable tmpfs `/tmp`; no persistent sample volume |
+| Limits / removal | 2 GiB memory; 2 CPUs; automatic removal (`--rm`) |
 
-Primary and Secondary are communication roles, independent of Left and Right
-physical hands. Both assignments are supported; combined output always remains
-left then right. Client pairs direct HTTP submissions by sample index.
+Local applications use `http://localhost:8000`. ESP32 must use
+`http://<computer-LAN-IPv4>:8000`, not its own localhost. Find the computer's LAN
+IPv4 in its active connection settings. On macOS, inspect `route -n get default`
+and `ifconfig`; on Linux, use `ip -4 address show scope global`. Choose the
+reachable LAN interface, not loopback, Docker's bridge or an unrelated VPN.
 
-[Architecture](docs/architecture.md#supported-desktop-workflows) explains the
-flows; [protocols](docs/protocols.md) explains transport and completion semantics.
-Successful sender exit alone does not prove a complete downstream session.
+Use a trusted LAN: the API has **no authentication or TLS**. Firewalls must permit
+TCP 8000; Wi-Fi client isolation can block access. Readiness does not prove hardware connectivity.
+
+```bash
+docker ps
+docker port glover-api
+docker logs glover-api
+```
+
+### Troubleshooting
+
+Check `docker info` if Docker is unavailable. For a missing image, install or
+build it. For an existing container, inspect `docker ps -a` and its logs before
+stopping it; the launcher preserves it. For an occupied port, inspect
+`lsof -nP -iTCP:8000 -sTCP:LISTEN` and Docker mappings without killing unrelated
+processes. Failed startup prints available logs and cleans up its own container.
 
 ## HTTP API
 
-Glover Client hosts the application API:
+Check health and initially empty state:
 
-```text
-GET  /health
-GET  /gloves
-POST /gloves
+```bash
+curl -i http://localhost:8000/health
+curl -i http://localhost:8000/gloves
 ```
 
-GET `/gloves` supports `role=primary` and `role=secondary` filters. Primary and
-Secondary are senders, not HTTP API hosts. GET inspects latest available state;
-it is not an event queue. See [HTTP API reference](docs/api.md) for schemas,
-validation, responses, submission modes, and session lifecycle.
+Health returns **200** with `{"status":"ok"}`. Before an accepted sample, glove
+GET returns **204 with no body**; do not parse it as JSON.
+
+Submit index 4 and retrieve it:
+
+```bash
+curl -i -H 'Content-Type: application/json' \
+  --data '{"role":"primary","hand":"right","index":4,"left":[0,0,1,0,0],"right":[0,1,0,0,0]}' \
+  http://localhost:8000/gloves
+curl -i http://localhost:8000/gloves
+```
+
+POST returns **204**, confirming in-memory acceptance, not recognition or keyboard
+processing. GET returns **200**:
+
+```json
+{"index":4,"left":[0,0,1,0,0],"right":[0,1,0,0,0]}
+```
+
+Reuse index 0 with different values:
+
+```bash
+curl -i -H 'Content-Type: application/json' \
+  --data '{"role":"primary","hand":"right","index":0,"left":[0,1,1,1,0],"right":[0,0,1,1,1]}' \
+  http://localhost:8000/gloves
+curl -i http://localhost:8000/gloves
+```
+
+The new GET response is:
+
+```json
+{"index":0,"left":[0,1,1,1,0],"right":[0,0,1,1,1]}
+```
+
+Indices repeat 0–4 (`i = (i + 1) % 5`). Each accepted streaming POST atomically
+replaces obsolete state; index 4 stays visible until the next accepted update.
+GET never consumes samples; there is no `/clear` endpoint.
+
+Arrays contain five integer 0/1 values. Left order: pinky, ring, middle, index,
+thumb. Right order: thumb, index, middle, ring, pinky. `hand` identifies Primary;
+the first accepted POST fixes the role/hand mapping until restart.
+Role views use `/gloves?role=primary` and `/gloves?role=secondary`.
+
+Common errors: **400** invalid request, **409** mode/mapping or closed-session
+conflict, **415** unsupported content type. See [API](docs/api.md) for complete rules.
+
+**Pending team confirmation:** latest committed arrival wins, including repeated,
+skipped, backward or delayed requests. Polling can miss transitions; indices do
+not identify absolute age or unique events. Confirm producer retries/order and
+recognition polling sufficiency. Old or missing samples can reflect these limits.
+
+## Stopping the API
+
+```bash
+docker stop glover-api
+```
+
+SIGTERM stops the server; the container is automatically removed and state is
+lost. The image remains. Run `./launcher.sh` again to start empty.
+
+## Updating and Uninstalling
+
+### Update
+
+After publication, rerun an installation command above for the desired revision.
+It builds the replacement before updating `glover-api:local`; the running
+container keeps its original image. Then switch explicitly:
+
+```bash
+docker stop glover-api
+cd "${XDG_DATA_HOME:-$HOME/.local/share}/glover-api"
+./launcher.sh
+curl -i http://localhost:8000/health
+curl -i http://localhost:8000/gloves
+```
+
+Expect health 200 and state 204 until a new POST. Source-build users update their
+checkout and rebuild before stopping/relaunching. Old source directories and SHA
+tags remain. Failed fetch/build preserves the working alias and launcher.
+To select a retained image, stop the container and run
+`GLOVER_IMAGE=glover-api:REPLACE_WITH_OLD_SHA ./launcher.sh`; use that revision's
+retained launcher if its requirements differ. There is no automatic service rollback.
+
+### Uninstall and temporary files
+
+Stop the container if running. Remove the alias, then inspect and remove only
+unwanted Glover version tags:
+
+```bash
+docker stop glover-api
+docker image rm glover-api:local
+docker image ls glover-api
+docker image rm glover-api:REPLACE_WITH_EXACT_SHA
+```
+
+To delete the installed launcher, retained source and staging files, preserve any
+wanted edits and ensure no installer is active. This removes only the exact
+installation directory, not a separate manual checkout:
+
+```bash
+glover_install_dir="${XDG_DATA_HOME:-$HOME/.local/share}/glover-api"
+printf 'Removing: %s\n' "$glover_install_dir"
+rm -rf -- "$glover_install_dir"
+```
+
+Normal installer exit removes staging, temporary image tags and its lock. After
+an abrupt interruption, inspect the installation folder and `docker image ls
+glover-api`. Only when no installer is active, remove the exact abandoned entries
+(replace placeholders); do not treat retained `source-<SHA>` as temporary data:
+
+```bash
+glover_install_dir="${XDG_DATA_HOME:-$HOME/.local/share}/glover-api"
+rm -rf -- "$glover_install_dir/.install.REPLACE_WITH_EXACT_SUFFIX"
+docker image rm glover-api:install-REPLACE_WITH_EXACT_SUFFIX
+rmdir "$glover_install_dir/.install-lock"
+```
+
+Do not force removal of images used by other containers or use global Docker prune.
+
+## Development and Testing
+
+Native development requires C++20, Make, POSIX sockets/pthreads and a Unix-like
+shell. macOS needs selected Apple developer tools and `xcrun`. Integration tests
+also need Python 3 and `lsof`; dependencies are vendored.
+
+```bash
+make
+./build/glove mock
+./build/glove --help
+make test
+```
+
+Individual suites: `make test-unit`, `make test-integration`. Deployment check:
+`bash tests/deployment/qualify.sh` with Docker running and port 8000 free.
+Current coverage: **485 unit + 123 integration = 608 tests**, including seven
+network workflows with both hands (14 combinations). Docker qualification is separate.
+See [testing](docs/testing.md) for commands and evidence.
+
+Source is in `src/`; headers in `include/`; tests in `tests/`. Nodes, JSON,
+transports and CLI live in `src/nodes/`, `src/codec/`, `src/transport/`, `src/cli/`.
+Docker builds `/app/glove` from source. Native `build/glove` defaults to finite
+sessions; [CLI](docs/cli.md) owns streaming options and desktop examples.
 
 ## Documentation
 
-| Document | Canonical purpose |
-|---|---|
-| [Architecture](docs/architecture.md) | Models, ownership, communication workflows |
-| [HTTP API](docs/api.md) | Endpoints, JSON contracts, response codes, HTTP sessions |
-| [CLI](docs/cli.md) | Commands, options, defaults, output and exit behavior |
-| [Protocols](docs/protocols.md) | Text serialization, TCP/UDP framing and transport semantics |
-| [Testing](docs/testing.md) | Automated tests, contributor guidance, manual verification and evidence |
-| [Integration](docs/integration.md) | Team boundaries, dictionary, ESP32/recognition/keyboard decisions |
+- [HTTP API](docs/api.md): schemas, validation and state behavior.
+- [Team integration](docs/integration.md): teammate interfaces, dictionary and pending decisions.
+- [CLI](docs/cli.md): flags and runnable desktop workflows.
+- [Architecture](docs/architecture.md): models, ownership and source map.
+- [Protocols](docs/protocols.md): wire formats and transport behavior.
+- [Testing](docs/testing.md): execution, qualification and evidence.
 
-## Team integration
-
-Repository team assignments identify Skyler with sensors, thresholds, and
-calibration; Esteban with communication and a hardware adapter; Nikita with
-recognition and chord timing; Eduardo with computer/keyboard output; and Wesley
-with shared nodes, networking, and CLI infrastructure.
-
-Start with [integration](docs/integration.md) for usable APIs, the documented
-dictionary, the provisional decoded-text example, and decisions requiring team
-agreement. It distinguishes established roles from proposed interface ownership.
-
-When contributing, inspect the relevant source and canonical reference, keep
-changes scoped, preserve existing contracts, and update affected documentation
-and verification procedures together. Report what you actually tested. Leave
-staging and commits for explicit authorization.
-
-## Current limitations
-
-- No integrated ESP32 acquisition, sensor calibration, or hardware adapter.
-- No production continuous-streaming, synchronization, or recovery contract.
-- No integrated chord recognition or keyboard event generation.
-- No production device discovery, authentication, or persistent sample storage.
-- Fixed five-sample simulations do not define a live hardware session.
-- TCP has no application acknowledgment or session timeout; UDP has no delivery
-  guarantee or retransmission; HTTP acceptance is in-memory only.
-
-Open requirements are recorded in [integration](docs/integration.md).
-Verification evidence and its limits are recorded in [testing](docs/testing.md#verification-matrix-and-evidence).
-
-## Dependencies and licensing
-
-HTTP uses vendored **cpp-httplib v0.66.0**; application JSON uses vendored
-**nlohmann/json v3.12.0**. TLS and compression are disabled.
-
-- [cpp-httplib provenance and update policy](third_party/cpp-httplib/README.md)
-  and [MIT license](third_party/cpp-httplib/LICENSE).
-- [nlohmann/json provenance and update policy](third_party/nlohmann/README.md)
-  and [MIT license](third_party/nlohmann/LICENSE.MIT).
-
-Dependency records preserve upstream attribution, versions, and hashes. Do not
-confuse desktop dependency availability with ESP32 firmware support.
+Vendored dependencies: [cpp-httplib](third_party/cpp-httplib/README.md)
+([MIT](third_party/cpp-httplib/LICENSE)) and [nlohmann/json](third_party/nlohmann/README.md)
+([MIT](third_party/nlohmann/LICENSE.MIT)).

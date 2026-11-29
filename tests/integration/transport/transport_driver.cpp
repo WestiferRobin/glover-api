@@ -26,24 +26,24 @@ void received(const std::string& bytes) {
     std::cout << '\n' << std::flush;
 }
 void serveHttp(const std::string& address, std::uint16_t port) {
-    HttpServer server(address, port);
-    server.get("/echo", [](const HttpRequest&) {
-        return HttpServerResponse{200, std::string("hello\0http", 10), "application/octet-stream"};
+    ::transport::http::HttpServer server(address, port);
+    server.get("/echo", [](const ::transport::http::HttpRequest&) {
+        return ::transport::http::HttpServerResponse{200, std::string("hello\0http", 10), "application/octet-stream"};
     });
-    server.post("/echo", [](const HttpRequest& request) {
-        return HttpServerResponse{201, request.body,
+    server.post("/echo", [](const ::transport::http::HttpRequest& request) {
+        return ::transport::http::HttpServerResponse{201, request.body,
             request.contentType.empty() ? "application/octet-stream" : request.contentType};
     });
-    server.post("/request", [](const HttpRequest& request) {
-        return HttpServerResponse{200, request.method + "\n" + request.path + "\n" +
+    server.post("/request", [](const ::transport::http::HttpRequest& request) {
+        return ::transport::http::HttpServerResponse{200, request.method + "\n" + request.path + "\n" +
             request.target + "\n" + request.contentType + "\n" + request.body};
     });
-    server.get("/status", [](const HttpRequest&) { return HttpServerResponse{418, "teapot"}; });
-    server.get("/throw", [](const HttpRequest&) -> HttpServerResponse {
+    server.get("/status", [](const ::transport::http::HttpRequest&) { return ::transport::http::HttpServerResponse{418, "teapot"}; });
+    server.get("/throw", [](const ::transport::http::HttpRequest&) -> ::transport::http::HttpServerResponse {
         throw std::runtime_error("private handler error");
     });
-    server.get("/invalid", [](const HttpRequest&) { return HttpServerResponse{199, "invalid"}; });
-    server.get("/literal.+", [](const HttpRequest&) { return HttpServerResponse{200, "literal"}; });
+    server.get("/invalid", [](const ::transport::http::HttpRequest&) { return ::transport::http::HttpServerResponse{199, "invalid"}; });
+    server.get("/literal.+", [](const ::transport::http::HttpRequest&) { return ::transport::http::HttpServerResponse{200, "literal"}; });
     std::exception_ptr error;
     std::atomic<bool> done{false};
     std::thread worker([&] {
@@ -90,19 +90,19 @@ int main(int argc, char* argv[]) {
         const int port = std::stoi(argv[3]);
         if (mode == "udp-receive") {
             if (argc != 6) throw std::invalid_argument("udp-receive requires count and timeout-ms");
-            UdpReceiver receiver(address, port);
+            ::transport::udp::UdpReceiver receiver(address, port);
             receiver.run(std::stoul(argv[4]), std::chrono::milliseconds(std::stoll(argv[5])), received);
         } else if (mode == "udp-send") {
-            UdpSender sender(address, port);
+            ::transport::udp::UdpSender sender(address, port);
             sender.send(input());
         } else {
             if (port < 1 || port > 65535) throw std::invalid_argument("driver port out of range");
             const auto endpoint = static_cast<std::uint16_t>(port);
             if (mode == "tcp-receive") {
-                TcpServer server(address, endpoint);
+                ::transport::tcp::TcpServer server(address, endpoint);
                 server.run(received);
             } else if (mode == "tcp-send") {
-                TcpClient client(address, endpoint);
+                ::transport::tcp::TcpClient client(address, endpoint);
                 client.connect();
                 client.send(input());
                 client.disconnect();
@@ -110,7 +110,7 @@ int main(int argc, char* argv[]) {
                 serveHttp(address, endpoint);
             } else if (mode == "http-get" || mode == "http-post") {
                 if (argc < 5) throw std::invalid_argument("HTTP request requires path");
-                HttpClient client(address, endpoint);
+                ::transport::http::HttpClient client(address, endpoint);
                 const auto response = mode == "http-get" ? client.get(argv[4]) :
                     client.post(argv[4], input(), argc == 6 ? argv[5] : "application/octet-stream");
                 std::cout << response.status << '\n';

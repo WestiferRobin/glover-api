@@ -1,10 +1,12 @@
-#ifndef TRANSPORT_TCP_SERVER_HPP
-#define TRANSPORT_TCP_SERVER_HPP
+#ifndef GLOVER_TRANSPORT_TCP_SERVER_HPP
+#define GLOVER_TRANSPORT_TCP_SERVER_HPP
 
-#include <cstdint>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
+
+namespace transport::tcp {
 
 class TcpServer {
 private:
@@ -21,4 +23,6 @@ public:
     void run(const std::function<void(const std::string&)>& onMessage);
 };
 
-#endif // TRANSPORT_TCP_SERVER_HPP
+} // namespace transport::tcp
+
+#endif // GLOVER_TRANSPORT_TCP_SERVER_HPP

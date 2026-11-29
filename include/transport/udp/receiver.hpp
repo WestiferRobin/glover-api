@@ -1,11 +1,13 @@
-#ifndef GLOVER_UDP_RECEIVER_HPP
-#define GLOVER_UDP_RECEIVER_HPP
+#ifndef GLOVER_TRANSPORT_UDP_RECEIVER_HPP
+#define GLOVER_TRANSPORT_UDP_RECEIVER_HPP
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
+
+namespace transport::udp {
 
 class UdpReceiver {
     std::uint32_t localAddressNetworkOrder;
@@ -26,4 +28,6 @@ public:
              const std::function<void(const std::string&)>& onMessage);
 };
 
-#endif
+} // namespace transport::udp
+
+#endif // GLOVER_TRANSPORT_UDP_RECEIVER_HPP

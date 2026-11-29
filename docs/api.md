@@ -7,18 +7,20 @@ owning glove models. See [architecture](architecture.md) for ownership,
 [protocols](protocols.md) for transport behavior, and [CLI](cli.md) for launch
 options.
 
-The current API handles one fixed five-sample desktop session per process run.
-It submits and inspects glove states, not live hardware, recognized chords, or
-keyboard output. JSON object key order is not contractual.
+The native CLI defaults to finite five-sample sessions. Docker selects combined
+streaming (`--stream true`). Schemas and validation are shared; state behavior
+differs as shown in [the mode comparison](#modes-mapping-and-state-effects).
+The API submits and inspects glove states; it does not acquire sensor readings,
+recognize chords, or generate keyboard output. JSON object key order is not contractual.
 
 ## Endpoints
 
 | Method | Target | Purpose |
 |---|---|---|
 | GET | `/health` | Service health |
-| GET | `/gloves` | Highest-index complete combined state |
-| GET | `/gloves?role=primary` | Highest-index available Primary state |
-| GET | `/gloves?role=secondary` | Highest-index available Secondary state |
+| GET | `/gloves` | Current complete combined state; selection depends on mode |
+| GET | `/gloves?role=primary` | Current Primary state; selection depends on mode |
+| GET | `/gloves?role=secondary` | Current Secondary state; selection depends on mode |
 | POST | `/gloves` | Submit an individual or combined sample |
 
 The role variants use the same `/gloves` GET route. There are no per-role paths,
@@ -45,8 +47,8 @@ returns **200**, `application/json`, with exactly these fields:
 ```json
 {
   "index": 4,
-  "left": [1, 1, 1, 1, 1],
-  "right": [1, 1, 1, 1, 1]
+  "left": [0, 0, 1, 0, 0],
+  "right": [0, 1, 0, 0, 0]
 }
 ```
 
@@ -55,10 +57,8 @@ values in [physical-hand storage order](architecture.md#finger-ordering).
 Combined state is always left then right. This GET representation omits the
 `role` and `hand` fields required by a combined POST.
 
-“Latest” means the highest available complete index, not the last request
-received. Index 4 may be inspectable before lower indices arrive. One available
-pair does not mean the five-sample session has completed. GET does not consume
-data and is not a queue, history API, or guaranteed delivery mechanism.
+GET does not consume data. Finite mode selects the highest complete index;
+streaming selects the latest committed valid POST, even at a lower index.
 
 ## Role-filtered GET
 
@@ -76,10 +76,12 @@ body if the requested role has no accepted state. Otherwise they return **200**,
 ```
 
 The role selects communication identity; `hand` reports its physical hand.
-Primary may be left or right. Each role selects its own highest available
+Primary may be left or right. In finite mode, each role selects its own highest available
 index, so role GETs can report different indices. Individual state becomes
 available without waiting for its opposite-hand partner. Combined submissions
-populate both role views as well as the combined view.
+populate both role views as well as the combined view. In streaming mode all
+three views derive from the same current combined sample. Separate GET requests
+may span an intervening POST and therefore need not return the same index.
 
 Query parsing requires exactly one `role=primary` or `role=secondary` filter
 when `?` is present. Names and values are case-sensitive. Unknown keys, unknown
@@ -122,9 +124,9 @@ and sample indices may arrive out of order. Pairing requires equal indices.
 {
   "role": "primary",
   "hand": "right",
-  "index": 0,
-  "left": [1, 0, 0, 0, 0],
-  "right": [0, 0, 0, 0, 1]
+  "index": 4,
+  "left": [0, 0, 1, 0, 0],
+  "right": [0, 1, 0, 0, 0]
 }
 ```
 
@@ -137,7 +139,7 @@ and sample indices may arrive out of order. Pairing requires equal indices.
 | `right` | Exactly five integer binary values for the physical right hand |
 
 There are no optional fields. Primary supplies both hand arrays, either from
-the fixtures or after receiving Secondary over TCP/UDP. Setting `hand` to
+the desktop fixtures, a TCP/UDP relay, or the external Primary ESP32. Setting `hand` to
 `left` does not exchange the arrays. The other physical hand is attributed to
 Secondary. Role is validated metadata, not authenticated sender identity.
 
@@ -153,16 +155,24 @@ when they resemble valid numbers. Finger integers must be 0 or 1; each array
 must have exactly five elements. Index must be 0–4. A combined request with
 Secondary role is a schema error (400), not a mode conflict.
 
-The codec validates syntax, fields, types, and ranges. Client separately
+The codec validates syntax, fields, types, and ranges. HttpSession separately
 validates session availability, configured mode, role/hand consistency, and
-duplicate slots. Submitted finger values need not equal the mock fixtures.
+duplicate slots in finite mode. Submitted finger values need not equal the mock fixtures.
 
 ## Modes, mapping, and state effects
 
-| Client mode | Senders and accepted shape | Completion |
+| Behavior | Finite-session mode (`--stream false`, default) | Production streaming mode (`--stream true`) |
 |---|---|---|
-| `combined` (default) | Primary submits both hands, directly or through a TCP/UDP relay | One accepted combined request at every index 0–4 |
-| `individual` | Primary and Secondary independently submit their own hands | Both roles accepted at every index 0–4 |
+| Index reuse | One slot per index 0–4 per process | 0–4 reusable without restart |
+| Duplicates | Repeated combined index or individual role/index returns 409 | Valid repeats return 204 and replace state |
+| GET selection | Highest available index for requested view | Latest committed valid POST |
+| Stale-state removal | Retains accepted slots until process exit | Every accepted POST clears previous slots and replaces all views |
+| Session completion | Five complete pairs; batch printed once | No five-sample completion or batch output |
+| Receive deadline | Default 30000 ms from startup until completion | None; per-request transport I/O limits remain |
+| Idle behavior | Incomplete session times out; completed stay-open session remains | Remains available until stopped/error |
+| Shutdown | Incomplete SIGINT/SIGTERM exits 1; completed exits 0 | SIGINT/SIGTERM exits 0, including empty stream; failures nonzero |
+| State retention | In memory for this process; restart empty | One current snapshot in memory; restart empty |
+| Individual submissions | Supported with `--submission individual` | Unsupported; combined required |
 
 A structurally valid request of the other shape returns **409**. Mode is chosen
 at process startup and cannot be changed through an endpoint.
@@ -173,12 +183,43 @@ must preserve that complementary mapping. Both Primary-right/Secondary-left
 and Primary-left/Secondary-right are supported. A conflicting mapping returns
 409 without replacing accepted sample data.
 
-In individual mode, a repeated role/index is a duplicate. In combined mode, a
-repeated index is a duplicate. Identical repeats also return 409; this is not
-an idempotent update API. Validation conflicts do not overwrite existing data.
-The second valid hand at an index creates a complete pair, left then right.
-Each accepted request advances applicable highest-index trackers and checks
-whether all five slots are complete.
+Finite individual mode pairs opposite roles at equal indices. Both roles must
+be accepted at all five indices to complete; combined mode needs one accepted
+pair at each index. Repeated slots conflict even when their payload is identical.
+
+## Continuous streaming
+
+Docker selects this mode automatically. Native invocation and incompatible
+options are in [CLI](cli.md#continuous-http-client); copyable POST/GET examples
+are in [README](../README.md#http-api).
+
+Each valid combined POST atomically replaces all previous slots and both role
+views. GET observes a complete snapshot; invalid requests preserve state and
+mapping. Concurrent requests are ordered by commit, not connection arrival or
+response completion. Separate GET calls can span updates and are not a transaction.
+See [state ownership](architecture.md#streaming-state-and-lifecycle) for locking.
+
+For `0,1,2,3,4,0`, each accepted POST becomes current. Index 4 remains available
+until the subsequent accepted update; the new 0 removes the old 4. Repeated GETs
+do not consume state. Invalid requests leave state and role mapping unchanged.
+
+**Provisional integration assumption, pending team confirmation:** repeated indices,
+skipped indices, and unexpected backwards indices also replace the entire current
+snapshot, returning 204. An identical retry is accepted. A delayed old payload can become current if accepted later. Modulo-five indices
+cannot identify sample generation, age, or distinguish an earlier cycle from a
+later one. Confirm the ESP32's one-outstanding-POST and retry behavior before hardware integration.
+
+Streaming has no finite receive deadline, five-sample completion, batch stdout,
+or per-sample history/logging. It remains available while idle and across HTTP
+connection closure/reconnection. SIGINT/SIGTERM stop and join the server, exiting
+0 even without samples; startup/listener or unexpected handler failures remain
+errors. Restart starts empty. Transport request I/O timeouts still apply.
+
+GET is a latest-accepted-snapshot interface, not an event queue. Polling may miss
+intermediate states; index alone is not a unique event identifier. Confirm that
+this consumption model meets the downstream recognition application's needs.
+There is no exactly-once delivery guarantee. [Qualification evidence](testing.md#verification-evidence)
+records Docker/Linux qualification separately from physical hardware integration.
 
 ## Content types
 
@@ -210,7 +251,7 @@ attempt JSON parsing. The handler's empty-response media-type default is
 | 400 | Invalid JSON/schema, invalid role query, or a query on health/POST |
 | 404 | Unknown route; wrapper body `Not Found` |
 | 405 | Unsupported method at a known route; body `Method Not Allowed`; `Allow: GET` for health or `GET, POST` for gloves |
-| 409 | Session closed, mode conflict, role/hand conflict, or duplicate |
+| 409 | Closed session, mode or role/hand conflict; duplicate rejection applies only to finite mode |
 | 413 | HTTP library rejects a body exceeding its configured size limit |
 | 415 | Unsupported POST content type or multipart body |
 | 500 | Unhandled handler exception; wrapper body `Internal Server Error` |
@@ -233,97 +274,39 @@ session failed before the server returns 500.
 
 ## Session lifecycle and concurrency
 
-1. Client constructs an empty five-slot session, starts its total receive
-   deadline, registers handlers, and runs the server on a worker thread.
-2. Once listening, it reports `HTTP Client listening on ADDRESS:PORT` to stderr.
-   Bind/listener failure exits 1.
-3. Accepted submissions populate in-memory slots. GET inspection never consumes
-   data or resets the deadline.
-4. When all five indices have complete pairs, Client prints the complete batch
-   once, in index order, using the canonical text serializer. It prints no
-   incomplete batch.
-5. Default `--stay-open true` disables the receive deadline after completion and
-   permits inspection until Ctrl-C/SIGTERM. Successful completed shutdown exits 0.
-6. `--stay-open false` stops after completion, drains active responses, joins
-   workers, and exits 0. Start a fresh process for another batch.
+The numbered lifecycle below is **finite mode only**. For streaming lifecycle,
+see [continuous streaming](#continuous-streaming).
 
-The default deadline is **30000 ms from HTTP execution startup**, not from the
-first POST and not per request. Missing indices, timeout, or stopping before
-completion fail with exit 1 and missing-index diagnostics. GETs, rejected
-requests, and individual acceptance without a complete partner do not extend
-the budget. CLI details are in [cli.md](cli.md).
+The receive deadline is **30000 ms from execution startup**, not the first
+POST or each request. GETs and rejected requests do not renew it. Once every
+index contains a complete pair, Client prints the five states once in index
+order; it never prints an incomplete batch.
 
-Handlers can run concurrently. A session mutex protects slots, mapping,
-duplicate checks, trackers, and completion flags. GET copies a consistent
-snapshot under that lock, then serializes it. Separate GET calls are not a
-transaction across role views. No throughput guarantee or benchmark is implied.
+Default `--stay-open true` retains a completed session until SIGINT/SIGTERM.
+`--stay-open false` stops after completion. Successful completion/shutdown exits
+0; timeout or shutdown while incomplete exits 1 with missing-index diagnostics.
+Bind/listener failure exits 1. Restart is empty. CLI details are in [cli.md](cli.md).
 
 A POST 204 confirms in-memory acceptance only. One individual acknowledgment
 does not confirm the opposite hand, all five pairs, durable storage, recognition,
 or keyboard delivery. A lost acknowledgment can follow successful acceptance;
-blind replay can conflict. Downstream completion does not establish upstream
+blind replay can conflict in finite mode or replace current data in streaming mode. Downstream completion does not establish upstream
 relay success: a TCP relay still requires clean EOF after its fifth sample.
-
-## Request examples
-
-These are short contract examples, not complete five-sample verification runs.
-Run commands from the repository root. In one terminal, start a fresh server:
-
-```bash
-./build/glove client --transport http --bind 127.0.0.1 --port 9000 --submission combined --timeout-ms 120000 --stay-open true
-```
-
-After its listening message, use another terminal:
-
-```bash
-# 200: health JSON
-./build/glove http get --host 127.0.0.1 --port 9000 --path /health
-# 204: initially empty
-./build/glove http get --host 127.0.0.1 --port 9000 --path /gloves
-# 204: accept combined index 0
-./build/glove http post --host 127.0.0.1 --port 9000 --path /gloves --content-type application/json --body '{"role":"primary","hand":"right","index":0,"left":[1,0,0,0,0],"right":[0,0,0,0,1]}'
-# 200: index 0, left/right arrays; no role/hand fields
-./build/glove http get --host 127.0.0.1 --port 9000 --path /gloves
-# 200: primary/right and secondary/left, both index 0
-./build/glove http get --host 127.0.0.1 --port 9000 --path '/gloves?role=primary'
-./build/glove http get --host 127.0.0.1 --port 9000 --path '/gloves?role=secondary'
-# 400: invalid schema, plain-text diagnostic
-./build/glove http post --host 127.0.0.1 --port 9000 --path /gloves --content-type application/json --body '{}'
-```
-
-For the individual example, stop the first server and start a fresh one in
-individual mode. Stopping these deliberately incomplete sessions exits 1.
-
-```bash
-./build/glove client --transport http --bind 127.0.0.1 --port 9000 --submission individual --timeout-ms 120000 --stay-open true
-```
-
-In the request terminal after readiness:
-
-```bash
-# 204: Secondary accepted without Primary
-./build/glove http post --host 127.0.0.1 --port 9000 --path /gloves --content-type application/json --body '{"role":"secondary","hand":"left","index":0,"fingers":[1,0,0,0,0]}'
-# 200: Secondary index 0
-./build/glove http get --host 127.0.0.1 --port 9000 --path '/gloves?role=secondary'
-# 204: no complete pair yet
-./build/glove http get --host 127.0.0.1 --port 9000 --path /gloves
-```
-
-The generic CLI writes `HTTP <status>` plus newline to stderr and body bytes
-unchanged to stdout, without adding a newline. All complete responses above,
-including 400, make that request process exit 0. Its exit code is not the HTTP
-application status. These examples submit only index 0 and print no server
-snapshot batch; full workflows are maintained in [testing](testing.md).
 
 ## Limits and sources
 
+HTTP limits are **1 MiB per request body** and **5-second server read/write
+timeouts**. See [transport limits](protocols.md#generic-http-transport-boundary)
+for client budgets and other library restrictions.
+
 The API has no database, historical retrieval, authentication, registration,
 calibration, recognition, keyboard delivery, or guaranteed event stream. Fixed
-indices do not define production ESP32 streaming. Plain HTTP, body limits,
+indices do not encode absolute freshness or unique cycle identity. Plain HTTP, body limits,
 I/O timeouts, and retry behavior are documented in
 [protocols](protocols.md#generic-http-transport-boundary).
 
-Source authority: [Client handlers/session](../src/nodes/client.cpp),
+Source authority: [Client handlers/lifecycle](../src/nodes/client.cpp),
+[session state and HTTP interpretation](../src/sessions/http.cpp),
 [JSON codec](../src/codec/glove_json.cpp), [codec declarations](../include/codec/glove_json.hpp),
 [HTTP server](../src/transport/http/server.cpp), and
 [node defaults](../include/nodes/network.hpp). [Testing](testing.md) covers procedures and
