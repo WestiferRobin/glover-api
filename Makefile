@@ -61,7 +61,7 @@ HEADERS = include/cli/configuration.hpp \
 .DEFAULT_GOAL := all
 .PHONY: all clean run test-unit test-integration test
 
-all: $(TARGET)
+all: $(TARGET) recognition
 
 $(TARGET): $(SOURCES) $(HEADERS) Makefile
 	mkdir -p build
@@ -111,10 +111,53 @@ test-integration: $(TARGET) $(TRANSPORT_TEST_TARGET)
 # Ordered recursive recipes keep the suites sequential even with make -j.
 test:
 	$(MAKE) test-unit
+	$(MAKE) test-recognition
 	$(MAKE) test-integration
 
 clean:
-	rm -f $(TARGET) $(UNIT_TARGET) $(TRANSPORT_TEST_TARGET)
+	rm -f $(TARGET) $(UNIT_TARGET) $(TRANSPORT_TEST_TARGET) \
+	$(RECOGNITION_TARGET) $(DETECTOR_TEST_TARGET) $(PROCESSOR_TEST_TARGET)
 
 run: all
 	./$(TARGET)
+
+# Chord recognition CLI
+RECOGNITION_TARGET = build/chord-detect
+
+RECOGNITION_SOURCES = src/recognition/chord_detect_cli.cpp \
+          src/recognition/chord_detector.cpp \
+          src/transport/http/client.cpp \
+          src/transport/socket.cpp
+
+RECOGNITION_HEADERS = include/recognition/chord_detector.hpp \
+          include/recognition/chord_processor.hpp
+
+.PHONY: recognition test-recognition
+
+recognition: $(RECOGNITION_TARGET)
+
+$(RECOGNITION_TARGET): $(RECOGNITION_SOURCES) $(RECOGNITION_HEADERS) $(HEADERS) Makefile
+	mkdir -p build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(RECOGNITION_SOURCES) $(LDFLAGS) $(LDLIBS) -o $@
+
+# Recognition unit tests
+DETECTOR_TEST_TARGET = build/test-chord-detector
+PROCESSOR_TEST_TARGET = build/test-chord-processor
+
+RECOGNITION_TEST_SOURCES = src/recognition/chord_detector.cpp \
+          src/glove/glove.cpp \
+          src/glove/pair.cpp \
+          src/mock.cpp \
+          src/codec/glove_text.cpp
+
+$(DETECTOR_TEST_TARGET): tests/recognition/test_chord_detector.cpp $(RECOGNITION_TEST_SOURCES) $(RECOGNITION_HEADERS) $(HEADERS) Makefile
+	mkdir -p build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) tests/recognition/test_chord_detector.cpp $(RECOGNITION_TEST_SOURCES) $(LDFLAGS) $(LDLIBS) -o $@
+
+$(PROCESSOR_TEST_TARGET): tests/recognition/test_chord_processor.cpp src/recognition/chord_processor.cpp $(RECOGNITION_TEST_SOURCES) $(RECOGNITION_HEADERS) $(HEADERS) Makefile
+	mkdir -p build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) tests/recognition/test_chord_processor.cpp src/recognition/chord_processor.cpp $(RECOGNITION_TEST_SOURCES) $(LDFLAGS) $(LDLIBS) -o $@
+
+test-recognition: $(DETECTOR_TEST_TARGET) $(PROCESSOR_TEST_TARGET)
+	./$(DETECTOR_TEST_TARGET)
+	./$(PROCESSOR_TEST_TARGET)
