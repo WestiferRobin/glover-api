@@ -1,0 +1,2 @@
+# Only needed for --type; preview and automated tests use the standard library.
+pynput>=1.7.6,<2
