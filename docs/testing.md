@@ -40,7 +40,47 @@ python3 -B -m unittest discover -s tests/integration -t tests -p 'test_*.py' -v
 ```
 
 `-B` avoids source-tree bytecode. Keep package markers and `test_*.py` names so
-discovery includes all seven modules. A missing prerequisite is not a skipped test.
+discovery includes all eight modules. A missing prerequisite is not a skipped test.
+
+## Chord recognition testing
+
+Build the recognition executable and run the recognition unit tests
+from the repository root:
+
+```bash
+make recognition
+make test-recognition
+```
+
+The recognition unit tests include:
+
+- 6 chord detector tests covering known words, literal space,
+  and unrecognized finger combinations.
+- 9 chord processor tests covering debounce, stable recognition,
+  repetition prevention, finger release, and processor reset.
+
+Run the focused HTTP recognition integration tests:
+
+```bash
+make all
+python3 -B -m unittest discover -s tests/integration -t tests -p 'test_recognition.py' -v
+```
+
+The six integration tests cover:
+
+- Empty glove state.
+- Duplicate synchronization index.
+- Known chord recognition.
+- Literal space output.
+- Unknown chord handling.
+- Index rollover from 4 to 0.
+
+All 15 recognition unit tests and 6 HTTP recognition integration
+tests passed during local development.
+
+The production recognition CLI uses synchronization indices rather
+than persistent time-based debounce. Physical hardware and complete
+keyboard integration still require separate verification.
 
 ## Test inventory and ownership
 

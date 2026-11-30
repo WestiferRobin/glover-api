@@ -287,7 +287,70 @@ select `--stay-open false` before launch for automatic completion exit. Restart
 Client for each new run. The generic GET/POST examples above inspect or submit
 to the running server; avoid injecting duplicate samples into a workflow run.
 
+## Chord recognition CLI
+
+The chord recognition executable retrieves the latest combined glove state from
+the HTTP API and translates recognized ten-finger patterns into text for the
+keyboard client.
+
+### Build
+
+```bash
+make recognition
+```
+
+The executable is generated at `build/chord-detect`.
+
+### Usage
+
+```bash
+./build/chord-detect --IP http://127.0.0.1:8000 --Latest-Index 5
+```
+
+| Flag | Meaning |
+|---|---|
+| `--IP` | HTTP API address, including host and port |
+| `--Latest-Index` | Previously processed synchronization index; use 5 for initialization |
+
+The detector requests the latest combined state from `/gloves`. Finger states
+are processed in physical left-then-right order using the chord dictionary.
+
+### Output contract
+
+| Condition | stdout |
+|---|---|
+| Recognized chord at a new index | Index, one separator space, recognized text, newline |
+| No available glove state | `NULL` |
+| Index matches the previously processed index | `NULL` |
+| Unrecognized chord | `NULL` |
+
+Example recognized outputs:
+
+```text
+0 I
+1 you
+2 we
+3 that
+```
+
+A recognized space at index 4 produces the exact bytes `34 20 20 0a`:
+the index, separator space, literal space, and newline. No quotation marks or
+additional word separators are inserted.
+
+Indices wrap from 4 to 0. Repetition prevention compares the returned index
+with `--Latest-Index`. The production CLI does not maintain a time-based debounce
+state between invocations. Intermediate states may be missed because the API
+exposes only the latest snapshot.
+
+The standalone chord processor retains its time-based debounce implementation
+for independent recognition testing.
+
+See [team integration](integration.md#nikita--chord-recognition) and
+[testing](testing.md) for integration behavior and verification.
+
 ## Sources
 
 [Parser](../src/cli/parser.cpp), [main](../src/main.cpp), [Makefile](../Makefile),
 [node defaults](../include/nodes/network.hpp), and [node architecture](architecture.md).
+[Chord recognition CLI](../src/recognition/chord_detect_cli.cpp),
+[chord detector](../src/recognition/chord_detector.cpp).
