@@ -105,7 +105,7 @@ $(TRANSPORT_TEST_TARGET): $(TRANSPORT_TEST_SOURCES) $(HEADERS) Makefile
 	mkdir -p build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(TRANSPORT_TEST_SOURCES) $(LDFLAGS) $(LDLIBS) -o $@
 
-test-integration: $(TARGET) $(TRANSPORT_TEST_TARGET)
+test-integration: $(TARGET) $(TRANSPORT_TEST_TARGET) recognition
 	python3 -B -m unittest discover -s tests/integration -t tests -p 'test_*.py' -v
 
 # Ordered recursive recipes keep the suites sequential even with make -j.
