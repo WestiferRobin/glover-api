@@ -10,17 +10,17 @@ int main() {
         "I", "you", "we", "that", " "
     };
 
-    const auto& samples = mockSamples();
+    const auto& samples = mock::mockSamples();
 
     // Test each mock finger combination.
     for (std::size_t i = 0; i < samples.size(); ++i) {
 
-        std::array<bool, PAIR_FINGER_COUNT> state{};
+        std::array<bool, glove::PAIR_FINGER_COUNT> state{};
 
         // Combine the left and right finger states.
-        for (std::size_t j = 0; j < FINGER_COUNT; ++j) {
+        for (std::size_t j = 0; j < glove::FINGER_COUNT; ++j) {
             state[j] = samples[i].left[j];
-            state[j + FINGER_COUNT] = samples[i].right[j];
+            state[j + glove::FINGER_COUNT] = samples[i].right[j];
         }
 
         auto result = recognition::detectChord(state);
@@ -36,7 +36,7 @@ int main() {
     }
 
     // Test an unrecognized chord.
-    std::array<bool, PAIR_FINGER_COUNT> unknownState{};
+    std::array<bool, glove::PAIR_FINGER_COUNT> unknownState{};
 
     auto unknownResult = recognition::detectChord(unknownState);
 

@@ -24,7 +24,7 @@ public:
 
     // Process an incoming finger state.
     std::optional<std::string> process(
-        const std::array<bool, PAIR_FINGER_COUNT>& state,
+        const std::array<bool, glove::PAIR_FINGER_COUNT>& state,
         Clock::time_point now = Clock::now());
 
     // Reset the recognition state.

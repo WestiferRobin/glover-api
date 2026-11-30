@@ -11,22 +11,22 @@ int main() {
     const auto start = steady_clock::now();
 
     // Finger combination for "I".
-    const std::array<bool, PAIR_FINGER_COUNT> chordI = {
+    const std::array<bool, glove::PAIR_FINGER_COUNT> chordI = {
         true, false, false, false, false,
         false, false, false, false, true
     };
 
     // Finger combination for "you".
-    const std::array<bool, PAIR_FINGER_COUNT> chordYou = {
+    const std::array<bool, glove::PAIR_FINGER_COUNT> chordYou = {
         false, true, false, false, false,
         false, false, false, true, false
     };
 
     // All fingers released.
-    const std::array<bool, PAIR_FINGER_COUNT> released{};
+    const std::array<bool, glove::PAIR_FINGER_COUNT> released{};
 
     // Unknown finger combination.
-    const std::array<bool, PAIR_FINGER_COUNT> unknown = {
+    const std::array<bool, glove::PAIR_FINGER_COUNT> unknown = {
         true, false, false, false, false,
         false, false, false, false, false
     };

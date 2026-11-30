@@ -10,12 +10,12 @@ namespace recognition {
 
     // Convert the combined finger state into a chord pattern.
     std::string stateToPattern(
-        const std::array<bool, PAIR_FINGER_COUNT>& state);
+        const std::array<bool, glove::PAIR_FINGER_COUNT>& state);
 
     // Translate a finger state into a word.
     // Returns std::nullopt if the chord is not recognized.
     std::optional<std::string> detectChord(
-        const std::array<bool, PAIR_FINGER_COUNT>& state);
+        const std::array<bool, glove::PAIR_FINGER_COUNT>& state);
 
 }
 

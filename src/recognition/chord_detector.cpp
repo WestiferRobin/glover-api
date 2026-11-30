@@ -30,10 +30,10 @@ namespace recognition {
 
     // Convert Boolean finger states into a string pattern.
     std::string stateToPattern(
-        const std::array<bool, PAIR_FINGER_COUNT>& state) {
+        const std::array<bool, glove::PAIR_FINGER_COUNT>& state) {
 
         std::string pattern;
-        pattern.reserve(PAIR_FINGER_COUNT);
+        pattern.reserve(glove::PAIR_FINGER_COUNT);
 
         for (bool finger : state) {
             pattern += finger ? '1' : '0';
@@ -44,7 +44,7 @@ namespace recognition {
 
     // Find the word associated with the finger pattern.
     std::optional<std::string> detectChord(
-        const std::array<bool, PAIR_FINGER_COUNT>& state) {
+        const std::array<bool, glove::PAIR_FINGER_COUNT>& state) {
 
         std::string pattern = stateToPattern(state);
 

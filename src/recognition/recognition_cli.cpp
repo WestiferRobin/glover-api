@@ -10,10 +10,10 @@ int main() {
     using namespace std::chrono;
 
     // Initialize the left and right gloves.
-    Glove leftGlove(Hand::Left, GloveRole::Secondary);
-    Glove rightGlove(Hand::Right, GloveRole::Primary);
+    glove::Glove leftGlove(glove::Hand::Left, glove::GloveRole::Secondary);
+    glove::Glove rightGlove(glove::Hand::Right, glove::GloveRole::Primary);
 
-    GlovePair gloves(leftGlove, rightGlove);
+    glove::GlovePair gloves(leftGlove, rightGlove);
 
     // Initialize recognition with a 100 ms debounce.
     recognition::ChordProcessor processor(milliseconds(100));
@@ -22,7 +22,7 @@ int main() {
     auto now = steady_clock::now();
 
     // Process each mock finger combination.
-    for (const auto& sample : mockSamples()) {
+    for (const auto& sample : mock::mockSamples()) {
 
         gloves.setLeftState(sample.left);
         gloves.setRightState(sample.right);

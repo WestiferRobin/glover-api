@@ -14,7 +14,7 @@ ChordProcessor::ChordProcessor(
 }
 
 std::optional<std::string> ChordProcessor::process(
-    const std::array<bool, PAIR_FINGER_COUNT>& state,
+    const std::array<bool, glove::PAIR_FINGER_COUNT>& state,
     Clock::time_point now) {
 
     const std::string pattern = stateToPattern(state);
@@ -31,7 +31,7 @@ std::optional<std::string> ChordProcessor::process(
     }
 
     // Releasing all fingers allows the chord to be used again.
-    if (pattern == std::string(PAIR_FINGER_COUNT, '0')) {
+    if (pattern == std::string(glove::PAIR_FINGER_COUNT, '0')) {
         lastEmittedPattern.clear();
         return std::nullopt;
     }
