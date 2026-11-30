@@ -1,19 +1,96 @@
 #include <cli/parser.hpp>
+
+#include <nodes/client.hpp>
+#include <nodes/network.hpp>
 #include <nodes/primary.hpp>
 #include <nodes/secondary.hpp>
-#include <nodes/client.hpp>
 
 #include <arpa/inet.h>
 #include <charconv>
+#include <chrono>
 #include <climits>
 #include <map>
+#include <optional>
 #include <ostream>
 #include <stdexcept>
 #include <utility>
 
 namespace cli {
-
 namespace {
+using Options = std::map<std::string, std::string>;
+
+bool allowsOption(const std::string& command, const std::string& key, bool post) {
+    if (command == "http") {
+        return key == "--port" || key == "--host" || key == "--path" ||
+               (post && (key == "--body" || key == "--content-type"));
+    }
+    return key == "--transport" || key == "--port" ||
+           ((command == "primary" || command == "client") && key == "--timeout-ms") ||
+           (command == "client" &&
+            (key == "--bind" || key == "--stay-open" || key == "--stream")) ||
+           ((command == "client" || command == "primary") && key == "--submission") ||
+           ((command == "primary" || command == "secondary") &&
+            (key == "--peer" || key == "--hand")) ||
+           (command == "primary" &&
+            (key == "--bind" || key == "--listen-port" || key == "--upstream-transport"));
+}
+
+Options collectOptions(const std::string& command, int argc, char* argv[], int firstOption,
+                       bool post = false) {
+    Options options;
+    for (int i = firstOption; i < argc; i += 2) {
+        const std::string key = argv[i];
+        if (!allowsOption(command, key, post)) {
+            const std::string prefix =
+                command == "http" ? "Unsupported HTTP option: " : "Unsupported option: ";
+            throw std::invalid_argument(prefix + key);
+        }
+        // An HTTP body is opaque: empty and option-like values are intentional.
+        const bool body = command == "http" && key == "--body";
+        if (i + 1 >= argc || (!body && std::string(argv[i + 1]).starts_with("--"))) {
+            throw std::invalid_argument("Missing value for " + key);
+        }
+        if (!options.emplace(key, argv[i + 1]).second) {
+            throw std::invalid_argument("Duplicate option: " + key);
+        }
+    }
+    return options;
+}
+
+std::uint16_t parsePort(const std::string& text) {
+    unsigned int number = 0;
+    const auto result = std::from_chars(text.data(), text.data() + text.size(), number);
+    if (result.ec != std::errc{} || result.ptr != text.data() + text.size() || number == 0 ||
+        number > 65535) {
+        throw std::invalid_argument("Port must be an integer from 1 to 65535");
+    }
+    return static_cast<std::uint16_t>(number);
+}
+
+bool parseBoolean(const std::string& text, const char* diagnostic) {
+    if (text != "true" && text != "false") {
+        throw std::invalid_argument(diagnostic);
+    }
+    return text == "true";
+}
+
+void validateAddress(const std::string& address) {
+    in_addr parsed{};
+    if (inet_pton(AF_INET, address.c_str(), &parsed) != 1) {
+        throw std::invalid_argument("Expected a numeric IPv4 address");
+    }
+}
+
+const std::string& requiredHttpValue(const Options& options, const std::string& key) {
+    const auto found = options.find(key);
+    if (found == options.end()) {
+        throw std::invalid_argument("Missing required HTTP option: " + key);
+    }
+    if (key != "--body" && found->second.empty()) {
+        throw std::invalid_argument("Empty value for " + key);
+    }
+    return found->second;
+}
 
 ParsedCommand parseHttp(int argc, char* argv[]) {
     if (argc < 3) {
@@ -24,79 +101,186 @@ ParsedCommand parseHttp(int argc, char* argv[]) {
     if (!post && subcommand != "get") {
         throw std::invalid_argument("Unknown HTTP action: " + subcommand);
     }
-    std::map<std::string, std::string> options;
-    for (int i = 3; i < argc; i += 2) {
-        const std::string key = argv[i];
-        const bool allowed = key == "--port" ||
-            (key == "--host" || key == "--path") ||
-            (post && (key == "--body" || key == "--content-type"));
-        if (!allowed) {
-            throw std::invalid_argument("Unsupported HTTP option: " + key);
-        }
-        if (i + 1 >= argc ||
-            (key != "--body" && std::string(argv[i + 1]).starts_with("--"))) {
-            throw std::invalid_argument("Missing value for " + key);
-        }
-        if (!options.emplace(key, argv[i + 1]).second) {
-            throw std::invalid_argument("Duplicate option: " + key);
-        }
-    }
-    const auto required = [&](const std::string& key) -> const std::string& {
-        const auto found = options.find(key);
-        if (found == options.end()) {
-            throw std::invalid_argument("Missing required HTTP option: " + key);
-        }
-        if (key != "--body" && found->second.empty()) {
-            throw std::invalid_argument("Empty value for " + key);
-        }
-        return found->second;
-    };
+    const auto options = collectOptions("http", argc, argv, 3, post);
     HttpOptions config;
-    config.address = required("--host");
-    const auto& portText = required("--port");
-    unsigned int port = 0;
-    const auto parsed = std::from_chars(portText.data(), portText.data() + portText.size(), port);
-    if (parsed.ec != std::errc{} || parsed.ptr != portText.data() + portText.size() ||
-        port == 0 || port > 65535) {
-        throw std::invalid_argument("Port must be an integer from 1 to 65535");
-    }
-    config.port = static_cast<std::uint16_t>(port);
-    config.path = required("--path");
+    config.address = requiredHttpValue(options, "--host");
+    config.port = parsePort(requiredHttpValue(options, "--port"));
+    config.path = requiredHttpValue(options, "--path");
     if (post) {
-        config.body = required("--body");
+        config.body = requiredHttpValue(options, "--body");
         if (options.contains("--content-type")) {
-            config.contentType = required("--content-type");
+            config.contentType = requiredHttpValue(options, "--content-type");
         }
     }
-    return {post ? Action::HttpPost : Action::HttpGet,
-            {}, {}, std::move(config)};
+    return {post ? Action::HttpPost : Action::HttpGet, {}, {}, std::move(config)};
 }
 
-std::map<std::string, std::string> parseOptions(
-    const std::string& command, int argc, char* argv[]) {
-    std::map<std::string, std::string> options;
-    for (int i = 2; i < argc; i += 2) {
-        const std::string key = argv[i];
-        const bool allowed = key == "--transport" || key == "--port" ||
-            ((command == "primary" || command == "client") && key == "--timeout-ms") ||
-            (command == "client" && (key == "--bind" || key == "--stay-open")) ||
-            ((command == "client" || command == "primary") && key == "--submission") ||
-            ((command == "primary" || command == "secondary") &&
-             (key == "--peer" || key == "--hand")) ||
-            (command == "primary" && (key == "--bind" || key == "--listen-port" || key == "--upstream-transport"));
-        if (!allowed) {
-            throw std::invalid_argument("Unsupported option: " + key);
+void configureTransport(const std::string& command, const Options& options,
+                        NodeConfiguration& config) {
+    const std::string addressKey = command == "client" ? "--bind" : "--peer";
+    if (!options.contains("--transport") || !options.contains("--port") ||
+        !options.contains(addressKey)) {
+        throw std::invalid_argument("Network mode requires --transport, " + addressKey +
+                                    " and --port");
+    }
+    const auto& transport = options.at("--transport");
+    if (transport != "tcp" && transport != "udp" && transport != "http") {
+        throw std::invalid_argument("Transport must be tcp, udp or http");
+    }
+    config.transport = transport == "http"  ? ::nodes::NodeTransport::Http
+                       : transport == "udp" ? ::nodes::NodeTransport::Udp
+                                            : ::nodes::NodeTransport::Tcp;
+    if (config.transport == ::nodes::NodeTransport::Http) {
+        config.timeout = ::nodes::HTTP_SESSION_TIMEOUT;
+    }
+    if (options.contains("--upstream-transport")) {
+        if (config.transport != ::nodes::NodeTransport::Http || !options.contains("--bind") ||
+            !options.contains("--listen-port")) {
+            throw std::invalid_argument(
+                "--upstream-transport requires HTTP Primary relay endpoints");
         }
-        if (i + 1 >= argc || std::string(argv[i + 1]).starts_with("--")) {
-            throw std::invalid_argument("Missing value for " + key);
+        const auto& value = options.at("--upstream-transport");
+        if (value != "tcp" && value != "udp") {
+            throw std::invalid_argument("Upstream transport must be tcp or udp");
         }
-        if (!options.emplace(key, argv[i + 1]).second) {
-            throw std::invalid_argument("Duplicate option: " + key);
+        config.inbound = value == "tcp" ? ::nodes::NodeTransport::Tcp : ::nodes::NodeTransport::Udp;
+    }
+    if (command == "primary" && config.transport == ::nodes::NodeTransport::Http &&
+        (options.contains("--bind") || options.contains("--listen-port")) && !config.inbound) {
+        throw std::invalid_argument("HTTP relay requires explicit --upstream-transport");
+    }
+}
+
+void configureHttp(const std::string& command, const Options& options, NodeConfiguration& config) {
+    if ((options.contains("--submission") || options.contains("--stay-open")) &&
+        config.transport != ::nodes::NodeTransport::Http) {
+        throw std::invalid_argument("--submission and --stay-open require HTTP");
+    }
+    if (options.contains("--submission")) {
+        const auto& value = options.at("--submission");
+        if (value != "combined" && value != "individual") {
+            throw std::invalid_argument("Submission must be combined or individual");
+        }
+        config.submission = value == "combined" ? ::nodes::HttpSubmissionMode::Combined
+                                                : ::nodes::HttpSubmissionMode::Individual;
+    }
+    if (command == "primary" && config.inbound &&
+        config.submission != ::nodes::HttpSubmissionMode::Combined) {
+        throw std::invalid_argument("HTTP relay requires combined submission");
+    }
+    if (options.contains("--stream")) {
+        if (config.transport != ::nodes::NodeTransport::Http) {
+            throw std::invalid_argument("--stream requires HTTP Client");
+        }
+        config.stream = parseBoolean(options.at("--stream"), "Stream must be true or false");
+        if (config.stream &&
+            (config.submission != ::nodes::HttpSubmissionMode::Combined ||
+             options.contains("--timeout-ms") || options.contains("--stay-open"))) {
+            throw std::invalid_argument(
+                "Streaming requires combined submission without --timeout-ms or --stay-open");
         }
     }
-    return options;
+    if (options.contains("--stay-open")) {
+        config.stayOpen =
+            parseBoolean(options.at("--stay-open"), "Stay-open must be true or false");
+    }
 }
 
+void configureTimeout(const std::string& command, const Options& options,
+                      NodeConfiguration& config) {
+    if (!options.contains("--timeout-ms")) {
+        return;
+    }
+    if (config.transport != ::nodes::NodeTransport::Udp &&
+        config.inbound != ::nodes::NodeTransport::Udp &&
+        !(config.transport == ::nodes::NodeTransport::Http && command == "client")) {
+        throw std::invalid_argument(
+            "--timeout-ms is only supported by UDP receivers or HTTP Client");
+    }
+    const auto& text = options.at("--timeout-ms");
+    int number = 0;
+    const auto result = std::from_chars(text.data(), text.data() + text.size(), number);
+    if (result.ec != std::errc{} || result.ptr != text.data() + text.size() || number <= 0) {
+        throw std::invalid_argument("Timeout must be an integer from 1 to " +
+                                    std::to_string(INT_MAX));
+    }
+    config.timeout = std::chrono::milliseconds(number);
+}
+
+void configureEndpoints(const std::string& command, const Options& options,
+                        NodeConfiguration& config) {
+    config.address = options.at(command == "client" ? "--bind" : "--peer");
+    validateAddress(config.address);
+    config.port = parsePort(options.at("--port"));
+    if (command == "secondary" && !options.contains("--hand")) {
+        throw std::invalid_argument("Secondary network mode requires --hand");
+    }
+    if (options.contains("--hand")) {
+        const auto& value = options.at("--hand");
+        if (value != "left" && value != "right") {
+            throw std::invalid_argument("Hand must be left or right");
+        }
+        config.hand = value == "left" ? ::glove::Hand::Left : ::glove::Hand::Right;
+    }
+    if (command == "primary") {
+        if (options.contains("--bind") != options.contains("--listen-port")) {
+            throw std::invalid_argument(
+                "Primary inbound mode requires both --bind and --listen-port");
+        }
+        if (config.transport == ::nodes::NodeTransport::Udp && !options.contains("--bind")) {
+            throw std::invalid_argument("UDP primary requires --bind and --listen-port");
+        }
+        if (options.contains("--bind")) {
+            config.bindAddress = options.at("--bind");
+            validateAddress(config.bindAddress);
+            config.listenPort = parsePort(options.at("--listen-port"));
+        }
+    }
+}
+
+NodeConfiguration parseNodeConfiguration(const std::string& command, const Options& options) {
+    NodeConfiguration config;
+    if (!options.empty()) {
+        // Preserve rejection precedence when several supplied values are invalid.
+        configureTransport(command, options, config);
+        configureHttp(command, options, config);
+        configureTimeout(command, options, config);
+        configureEndpoints(command, options, config);
+    }
+    return config;
+}
+
+std::unique_ptr<::nodes::Node> constructNode(const std::string& command,
+                                             const NodeConfiguration& config, bool local) {
+    if (command == "primary") {
+        if (local) {
+            return std::make_unique<::nodes::Primary>();
+        }
+        if (config.listenPort != 0) {
+            return std::make_unique<::nodes::Primary>(
+                config.hand, config.bindAddress, config.listenPort, config.address, config.port,
+                config.transport, config.timeout, config.inbound);
+        }
+        return std::make_unique<::nodes::Primary>(config.hand, config.address, config.port,
+                                                  config.transport, config.submission);
+    }
+    if (command == "secondary") {
+        if (local) {
+            return std::make_unique<::nodes::Secondary>();
+        }
+        return std::make_unique<::nodes::Secondary>(config.hand, config.address, config.port,
+                                                    config.transport);
+    }
+    if (local) {
+        return std::make_unique<::nodes::Client>();
+    }
+    if (config.transport == ::nodes::NodeTransport::Http) {
+        return std::make_unique<::nodes::Client>(config.address, config.port, config.submission,
+                                                 config.timeout, config.stayOpen, config.stream);
+    }
+    return std::make_unique<::nodes::Client>(config.address, config.port, config.transport,
+                                             config.timeout);
+}
 } // namespace
 
 void printHelp(std::ostream& output) {
@@ -125,7 +309,10 @@ void printHelp(std::ostream& output) {
         << "  client --transport http --bind ADDRESS --port PORT\n"
         << "    [--submission combined|individual] [--timeout-ms N] [--stay-open true|false]\n"
         << "    Defaults: combined, 30000 ms, true. Routes: GET /health, GET/POST /gloves.\n"
-        << "  primary --transport http --peer ADDRESS --port PORT [--hand left|right] [--submission combined|individual]\n"
+        << "    [--stream true|false] (default false): continuous combined HTTP Client.\n"
+        << "    Stream true forbids --timeout-ms and --stay-open; stops on Ctrl-C/SIGTERM.\n"
+        << "  primary --transport http --peer ADDRESS --port PORT [--hand left|right] "
+           "[--submission combined|individual]\n"
         << "    Relay: add --upstream-transport tcp|udp --bind ADDRESS --listen-port PORT.\n"
         << "    UDP upstream accepts --timeout-ms N; TCP upstream remains blocking.\n"
         << "  secondary --transport http --hand left|right --peer ADDRESS --port PORT\n"
@@ -134,7 +321,8 @@ void printHelp(std::ostream& output) {
         << "  http post --host HOST --port PORT --path PATH --body BODY [--content-type TYPE]\n"
         << "  POST defaults to text/plain; --body accepts an empty string or option-like text.\n"
         << "  Response body goes unchanged to stdout; HTTP status goes to stderr.\n"
-        << "  Complete HTTP responses exit 0, including 4xx/5xx; argument/transport errors exit 1.\n"
+        << "  Complete HTTP responses exit 0, including 4xx/5xx; argument/transport errors exit "
+           "1.\n"
         << "  Stop the Client server with Ctrl-C or SIGTERM.\n";
 }
 
@@ -152,150 +340,12 @@ ParsedCommand parse(int argc, char* argv[]) {
     if (command == "mock") {
         return {Action::Mock, {}, {}};
     }
-
-    const auto options = parseOptions(command, argc, argv);
-    const auto validateAddress = [](const std::string& address) {
-        in_addr parsed{};
-        if (inet_pton(AF_INET, address.c_str(), &parsed) != 1) {
-            throw std::invalid_argument("Expected a numeric IPv4 address");
-        }
-    };
-    const auto parsePort = [](const std::string& text) {
-        unsigned int number = 0;
-        const auto result = std::from_chars(text.data(), text.data() + text.size(), number);
-        if (result.ec != std::errc{} || result.ptr != text.data() + text.size() ||
-            number == 0 || number > 65535) {
-            throw std::invalid_argument("Port must be an integer from 1 to 65535");
-        }
-        return static_cast<std::uint16_t>(number);
-    };
-    NodeTransport transport = NodeTransport::Tcp;
-    auto timeout = UDP_SESSION_TIMEOUT;
-    HttpSubmissionMode submission = HttpSubmissionMode::Combined;
-    bool stayOpen = true;
-    std::optional<NodeTransport> inbound;
-    Hand hand = Hand::Right;
-    std::uint16_t listenPort = 0;
-    std::string address;
-    std::uint16_t port = 0;
-    if (!options.empty()) {
-        const std::string addressKey = command == "client" ? "--bind" : "--peer";
-        if (!options.contains("--transport") || !options.contains("--port") ||
-            !options.contains(addressKey)) {
-            throw std::invalid_argument(
-                "Network mode requires --transport, " + addressKey + " and --port");
-        }
-        const auto& transportName = options.at("--transport");
-        if (transportName != "tcp" && transportName != "udp" && transportName != "http") {
-            throw std::invalid_argument("Transport must be tcp, udp or http");
-        }
-        transport = transportName == "http" ? NodeTransport::Http :
-                    transportName == "udp" ? NodeTransport::Udp : NodeTransport::Tcp;
-        if (transport == NodeTransport::Http) {
-
-            timeout = HTTP_SESSION_TIMEOUT;
-        }
-        if (options.contains("--upstream-transport")) {
-            if (transport != NodeTransport::Http || !options.contains("--bind") || !options.contains("--listen-port"))
-                throw std::invalid_argument("--upstream-transport requires HTTP Primary relay endpoints");
-            const auto& value = options.at("--upstream-transport");
-            if (value != "tcp" && value != "udp")
-                throw std::invalid_argument("Upstream transport must be tcp or udp");
-            inbound = value == "tcp" ? NodeTransport::Tcp : NodeTransport::Udp;
-        }
-        if (command == "primary" && transport == NodeTransport::Http &&
-            (options.contains("--bind") || options.contains("--listen-port")) && !inbound)
-            throw std::invalid_argument("HTTP relay requires explicit --upstream-transport");
-        if (options.contains("--submission") || options.contains("--stay-open")) {
-            if (transport != NodeTransport::Http)
-                throw std::invalid_argument("--submission and --stay-open require HTTP");
-        }
-        if (options.contains("--submission")) {
-            const auto& value = options.at("--submission");
-            if (value != "combined" && value != "individual")
-                throw std::invalid_argument("Submission must be combined or individual");
-            submission = value == "combined" ? HttpSubmissionMode::Combined : HttpSubmissionMode::Individual;
-        }
-        if (command == "primary" && inbound && submission != HttpSubmissionMode::Combined)
-            throw std::invalid_argument("HTTP relay requires combined submission");
-        if (options.contains("--stay-open")) {
-            const auto& value = options.at("--stay-open");
-            if (value != "true" && value != "false")
-                throw std::invalid_argument("Stay-open must be true or false");
-            stayOpen = value == "true";
-        }
-        if (options.contains("--timeout-ms")) {
-            if (transport != NodeTransport::Udp && inbound != NodeTransport::Udp && !(transport == NodeTransport::Http && command == "client")) {
-                throw std::invalid_argument("--timeout-ms is only supported by UDP receivers or HTTP Client");
-            }
-            const auto& text = options.at("--timeout-ms");
-            int number = 0;
-            const auto result = std::from_chars(text.data(), text.data() + text.size(), number);
-            if (result.ec != std::errc{} || result.ptr != text.data() + text.size() ||
-                number <= 0) {
-                throw std::invalid_argument(
-                    "Timeout must be an integer from 1 to " + std::to_string(INT_MAX));
-            }
-            timeout = std::chrono::milliseconds(number);
-        }
-        address = options.at(addressKey);
-        validateAddress(address);
-        port = parsePort(options.at("--port"));
-        if (command == "secondary" && !options.contains("--hand")) {
-            throw std::invalid_argument("Secondary network mode requires --hand");
-        }
-        if (options.contains("--hand")) {
-            const auto& value = options.at("--hand");
-            if (value != "left" && value != "right") {
-                throw std::invalid_argument("Hand must be left or right");
-            }
-            hand = value == "left" ? Hand::Left : Hand::Right;
-        }
-        if (command == "primary") {
-            if (options.contains("--bind") != options.contains("--listen-port")) {
-                throw std::invalid_argument(
-                    "Primary inbound mode requires both --bind and --listen-port");
-            }
-            if (transport == NodeTransport::Udp && !options.contains("--bind")) {
-                throw std::invalid_argument("UDP primary requires --bind and --listen-port");
-            }
-            if (options.contains("--bind")) {
-                validateAddress(options.at("--bind"));
-                listenPort = parsePort(options.at("--listen-port"));
-            }
-        }
-    }
-
-    std::unique_ptr<Node> node;
-
-    if (command == "primary") {
-        if (options.empty()) {
-            node = std::make_unique<Primary>();
-        } else if (listenPort != 0) {
-            node = std::make_unique<Primary>(
-                hand, options.at("--bind"), listenPort, address, port, transport, timeout, inbound);
-        } else {
-            node = std::make_unique<Primary>(hand, address, port, transport, submission);
-        }
-    } else if (command == "secondary") {
-        if (options.empty()) {
-            node = std::make_unique<Secondary>();
-        } else {
-            node = std::make_unique<Secondary>(hand, address, port, transport);
-        }
-    } else if (command == "client") {
-        if (options.empty()) {
-            node = std::make_unique<Client>();
-        } else if (transport == NodeTransport::Http) {
-            node = std::make_unique<Client>(address, port, submission, timeout, stayOpen);
-        } else {
-            node = std::make_unique<Client>(address, port, transport, timeout);
-        }
-    } else {
+    if (command != "primary" && command != "secondary" && command != "client") {
         return {Action::UnknownCommand, {}, command};
     }
-
-    return {Action::Node, std::move(node), {}};
+    const auto options = collectOptions(command, argc, argv, 2);
+    const auto config = parseNodeConfiguration(command, options);
+    return {Action::Node, constructNode(command, config, options.empty()), {}};
 }
 
 } // namespace cli

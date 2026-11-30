@@ -17,6 +17,7 @@ int main(int argc, char* argv[]) {
         test::udpEnvelope(runner);
         test::framing(runner);
         test::gloveJson(runner);
+        test::httpSession(runner);
         test::parser(runner);
         return runner.finish();
     } catch (const std::exception& error) {

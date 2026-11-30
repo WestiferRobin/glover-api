@@ -1,9 +1,11 @@
-#ifndef GLOVER_UDP_SENDER_HPP
-#define GLOVER_UDP_SENDER_HPP
+#ifndef GLOVER_TRANSPORT_UDP_SENDER_HPP
+#define GLOVER_TRANSPORT_UDP_SENDER_HPP
 
 #include <cstddef>
 #include <cstdint>
 #include <string>
+
+namespace transport::udp {
 
 class UdpSender {
     std::uint32_t destinationNetworkOrder;
@@ -24,4 +26,6 @@ public:
     void send(const std::string& message);
 };
 
-#endif
+} // namespace transport::udp
+
+#endif // GLOVER_TRANSPORT_UDP_SENDER_HPP

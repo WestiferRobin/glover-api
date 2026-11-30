@@ -1,8 +1,10 @@
-#ifndef TRANSPORT_TCP_CLIENT_HPP
-#define TRANSPORT_TCP_CLIENT_HPP
+#ifndef GLOVER_TRANSPORT_TCP_CLIENT_HPP
+#define GLOVER_TRANSPORT_TCP_CLIENT_HPP
 
 #include <cstdint>
 #include <string>
+
+namespace transport::tcp {
 
 class TcpClient {
 private:
@@ -24,4 +26,6 @@ public:
     void disconnect() noexcept;
 };
 
-#endif // TRANSPORT_TCP_CLIENT_HPP
+} // namespace transport::tcp
+
+#endif // GLOVER_TRANSPORT_TCP_CLIENT_HPP

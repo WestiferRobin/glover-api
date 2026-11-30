@@ -1,10 +1,12 @@
-#ifndef GLOVER_UDP_ENVELOPE_HPP
-#define GLOVER_UDP_ENVELOPE_HPP
+#ifndef GLOVER_TRANSPORT_UDP_ENVELOPE_HPP
+#define GLOVER_TRANSPORT_UDP_ENVELOPE_HPP
 
 #include <array>
 #include <cstddef>
 #include <string>
 #include <string_view>
+
+namespace transport::udp {
 
 inline constexpr std::size_t UDP_SAMPLE_COUNT = 5;
 struct UdpSample {
@@ -17,4 +19,6 @@ std::string serializeUdpSample(std::size_t index, std::string_view payload);
 UdpSample parseUdpSample(std::string_view datagram);
 std::string missingUdpSamples(const std::array<bool, UDP_SAMPLE_COUNT>& seen);
 
-#endif
+} // namespace transport::udp
+
+#endif // GLOVER_TRANSPORT_UDP_ENVELOPE_HPP

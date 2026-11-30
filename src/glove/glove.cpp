@@ -2,16 +2,15 @@
 
 #include <stdexcept>
 
-Glove::Glove(Hand hand, GloveRole role)
-    : role(role),
-      hand(hand) {
+namespace glove {
+
+Glove::Glove(Hand hand, GloveRole role) : role(role), hand(hand) {
 
     if (hand != Hand::Left && hand != Hand::Right) {
         throw std::invalid_argument("Invalid hand");
     }
 
-    if (role != GloveRole::Primary &&
-        role != GloveRole::Secondary) {
+    if (role != GloveRole::Primary && role != GloveRole::Secondary) {
         throw std::invalid_argument("Invalid glove role");
     }
 }
@@ -23,9 +22,7 @@ std::size_t Glove::fingerIndex(Finger finger) const {
         throw std::out_of_range("Finger index out of range");
     }
 
-    return hand == Hand::Left
-        ? index
-        : FINGER_COUNT - 1 - index;
+    return hand == Hand::Left ? index : FINGER_COUNT - 1 - index;
 }
 
 void Glove::setFinger(Finger finger, bool value) {
@@ -36,8 +33,7 @@ bool Glove::getFinger(Finger finger) const {
     return fingers[fingerIndex(finger)];
 }
 
-void Glove::setState(
-    const std::array<bool, FINGER_COUNT>& state) {
+void Glove::setState(const std::array<bool, FINGER_COUNT>& state) {
     fingers = state;
 }
 
@@ -52,3 +48,4 @@ GloveRole Glove::getRole() const {
 Hand Glove::getHand() const {
     return hand;
 }
+} // namespace glove

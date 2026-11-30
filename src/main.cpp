@@ -1,15 +1,16 @@
 #include <cli/parser.hpp>
 #include <mock.hpp>
 #include <transport/http/client.hpp>
+
 #include <iostream>
 
 namespace {
 void runHttpRequest(const cli::ParsedCommand& command) {
     const auto& options = command.http;
-    HttpClient client(options.address, options.port);
+    ::transport::http::HttpClient client(options.address, options.port);
     const auto response = command.action == cli::Action::HttpGet
-        ? client.get(options.path)
-        : client.post(options.path, options.body, options.contentType);
+                              ? client.get(options.path)
+                              : client.post(options.path, options.body, options.contentType);
     std::cerr << "HTTP " << response.status << '\n';
     std::cout << response.body;
 }
@@ -24,7 +25,7 @@ int main(int argc, char* argv[]) {
             cli::printHelp(std::cout);
             return 0;
         case cli::Action::Mock:
-            runMock();
+            ::mock::runMock();
             return 0;
         case cli::Action::Node:
             command.node->run();

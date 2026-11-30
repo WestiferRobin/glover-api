@@ -1,8 +1,10 @@
-#ifndef GLOVER_HTTP_CLIENT_HPP
-#define GLOVER_HTTP_CLIENT_HPP
+#ifndef GLOVER_TRANSPORT_HTTP_CLIENT_HPP
+#define GLOVER_TRANSPORT_HTTP_CLIENT_HPP
 
 #include <cstdint>
 #include <string>
+
+namespace transport::http {
 
 struct HttpResponse {
     int status;
@@ -29,4 +31,6 @@ public:
                       const std::string& contentType) const;
 };
 
-#endif // GLOVER_HTTP_CLIENT_HPP
+} // namespace transport::http
+
+#endif // GLOVER_TRANSPORT_HTTP_CLIENT_HPP

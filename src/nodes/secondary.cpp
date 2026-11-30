@@ -1,19 +1,22 @@
 #include <nodes/secondary.hpp>
-#include <mock.hpp>
+
 #include <codec/glove_json.hpp>
+#include <codec/glove_text.hpp>
+#include <mock.hpp>
 #include <transport/http/client.hpp>
-#include <iostream>
-#include <transport/detail/state_codec.hpp>
-#include <transport/udp/detail/udp_envelope.hpp>
+#include <transport/udp/envelope.hpp>
 #include <transport/udp/sender.hpp>
+
+#include <iostream>
 #include <stdexcept>
 
-Secondary::Secondary()
-    : glove(Hand::Left, GloveRole::Secondary) {}
+namespace nodes {
 
-Secondary::Secondary(Hand hand, const std::string& peer, std::uint16_t port,
+Secondary::Secondary() : glove(::glove::Hand::Left, ::glove::GloveRole::Secondary) {}
+
+Secondary::Secondary(::glove::Hand hand, const std::string& peer, std::uint16_t port,
                      NodeTransport transport)
-    : glove(hand, GloveRole::Secondary) {
+    : glove(hand, ::glove::GloveRole::Secondary) {
     if (transport == NodeTransport::Tcp) {
         connection.emplace(peer, port);
     } else if (transport == NodeTransport::Udp) {
@@ -21,7 +24,9 @@ Secondary::Secondary(Hand hand, const std::string& peer, std::uint16_t port,
         udpPort = port;
         udpMode = true;
     } else if (transport == NodeTransport::Http) {
-        if (!port) throw std::invalid_argument("HTTP port must be nonzero");
+        if (!port) {
+            throw std::invalid_argument("HTTP port must be nonzero");
+        }
         httpPeer = peer;
         httpPort = port;
     } else {
@@ -30,21 +35,22 @@ Secondary::Secondary(Hand hand, const std::string& peer, std::uint16_t port,
 }
 
 void Secondary::runUdp() {
-    UdpSender sender(udpPeer, udpPort);
-    const auto& samples = mockSamples();
+    ::transport::udp::UdpSender sender(udpPeer, udpPort);
+    const auto& samples = ::mock::mockSamples();
     for (std::size_t i = 0; i < samples.size(); ++i) {
-        glove.setState(glove.getHand() == Hand::Left ? samples[i].left : samples[i].right);
-        sender.send(
-            serializeUdpSample(i, serializeHandState({glove.getHand(), glove.getState()})));
+        glove.setState(glove.getHand() == ::glove::Hand::Left ? samples[i].left : samples[i].right);
+        sender.send(::transport::udp::serializeUdpSample(
+            i, ::codec::text::serializeHandState({glove.getHand(), glove.getState()})));
     }
 }
 
 void Secondary::runTcp() {
     try {
         connection->connect();
-        for (const auto& sample : mockSamples()) {
-            glove.setState(glove.getHand() == Hand::Left ? sample.left : sample.right);
-            connection->send(serializeHandState({glove.getHand(), glove.getState()}) + '\n');
+        for (const auto& sample : ::mock::mockSamples()) {
+            glove.setState(glove.getHand() == ::glove::Hand::Left ? sample.left : sample.right);
+            connection->send(
+                ::codec::text::serializeHandState({glove.getHand(), glove.getState()}) + '\n');
         }
         connection->disconnect();
     } catch (...) {
@@ -54,18 +60,23 @@ void Secondary::runTcp() {
 }
 
 void Secondary::runHttp() {
-    const auto& samples = mockSamples();
+    const auto& samples = ::mock::mockSamples();
     for (std::size_t index = 0; index < samples.size(); ++index) {
         try {
-            glove.setState(glove.getHand() == Hand::Left ? samples[index].left : samples[index].right);
-            HttpClient client(httpPeer, httpPort);
-            const auto body = glove_json::individual(glove.getRole(), glove.getHand(), index, glove.getState());
+            glove.setState(glove.getHand() == ::glove::Hand::Left ? samples[index].left
+                                                                  : samples[index].right);
+            ::transport::http::HttpClient client(httpPeer, httpPort);
+            const auto body = ::codec::json::individual(glove.getRole(), glove.getHand(), index,
+                                                        glove.getState());
             const auto response = client.post("/gloves", body, "application/json");
-            if (response.status != 204)
-                throw std::runtime_error("expected HTTP 204, received HTTP " + std::to_string(response.status));
+            if (response.status != 204) {
+                throw std::runtime_error("expected HTTP 204, received HTTP " +
+                                         std::to_string(response.status));
+            }
         } catch (const std::exception& error) {
             throw std::runtime_error("HTTP Secondary sample " + std::to_string(index) + " to " +
-                httpPeer + ':' + std::to_string(httpPort) + ": " + error.what());
+                                     httpPeer + ':' + std::to_string(httpPort) + ": " +
+                                     error.what());
         }
     }
 }
@@ -81,3 +92,4 @@ void Secondary::run() {
         std::cout << "Secondary node started.\n";
     }
 }
+} // namespace nodes

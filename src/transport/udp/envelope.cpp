@@ -1,5 +1,8 @@
-#include <transport/udp/detail/udp_envelope.hpp>
+#include <transport/udp/envelope.hpp>
+
 #include <stdexcept>
+
+namespace transport::udp {
 
 std::string serializeUdpSample(std::size_t index, std::string_view payload) {
     if (index >= UDP_SAMPLE_COUNT || payload.empty()) {
@@ -30,3 +33,4 @@ std::string missingUdpSamples(const std::array<bool, UDP_SAMPLE_COUNT>& seen) {
     }
     return "; missing sample indices: " + (result.empty() ? std::string("none") : result);
 }
+} // namespace transport::udp

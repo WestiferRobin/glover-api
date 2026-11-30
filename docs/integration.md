@@ -1,117 +1,125 @@
 # Team integration
 
-This reference distinguishes implemented infrastructure from proposed integration
-and unresolved team decisions. It does not approve a hardware protocol, sensor
-algorithm, recognition hook, or keyboard API. See [architecture](architecture.md)
-for ownership, [protocols](protocols.md) for wire contracts, [API](api.md) for HTTP,
-[CLI](cli.md) for configuration, and [testing](testing.md) for desktop procedures.
+Skyler's final task specification selects a portable HTTP server receiving
+combined Primary ESP32 POSTs and exposing state through GET, with indices reused
+modulo five and unchanged JSON formats. This document connects the team's
+components to that implemented interface. [API](api.md) owns the schemas;
+[README](../README.md#installation) owns installation and operations;
+[architecture](architecture.md) and [protocols](protocols.md) describe internals.
+
+[Skyler](#skyler--sensors-and-team-integration) · [Esteban](#esteban--esp32-communication) ·
+[Nikita](#nikita--chord-recognition) · [Eduardo](#eduardo--keyboard-output) ·
+[Wesley](#wesley--api-and-deployment)
 
 ## End-to-end boundary
 
-The intended system conceptually moves from ESP32 sensors through finger-state
-acquisition, glove models, communication, Client reception, recognition, and
-keyboard output. That entire pipeline is not implemented. Recognition placement
-and the production text handoff still require agreement; the conceptual order
-is not an existing execution graph.
+Secondary ESP32 → Primary ESP32 → combined HTTP POST → Glover API on the host's
+port 8000 → HTTP GET → Nikita's recognition → Eduardo's keyboard component.
+The recognition-to-keyboard interface is separate and still needs agreement.
+Physical integration has not been verified. The API implements storage and retrieval, not acquisition,
+calibration, recognition, or keyboard events.
 
-Available today: C++20 `Glove`/`GlovePair`, Primary/Secondary nodes, Client
-reception, TCP/UDP/HTTP transport, text and JSON codecs, shared mock samples,
-HTTP state inspection, and combined console output.
-
-Not implemented here: sensor acquisition, firmware adapter, calibration, live
-streaming, integrated recognition, or keyboard events. Desktop transport success
-is not evidence that ESP32 firmware can use these classes or protocols directly.
-
-## Current and potential integration points
-
-| Boundary | Implemented now | Proposed or unresolved integration |
-|---|---|---|
-| State origin | `mockSamples()` supplies five left/right arrays | Hardware acquisition/conversion must replace the fixture source through a separately designed adapter |
-| One hand | `Glove::setState()` and `setFinger()` accept logical values | Map calibrated sensor readings to physical finger slots |
-| Pair | Primary owns a pair; setters update hand snapshots | Define synchronization/freshness rules for live hands |
-| Communication | TCP/UDP relay; combined HTTP and direct HTTP | Select firmware transport and compatible lifecycle |
-| Combined availability | `GlovePair::getState()`, parsed TCP states, complete UDP/HTTP Client slots | Choose a runtime recognition consumption hook |
-| Recognition output | No execution path; dictionary is documented only | Define text/symbol events, timing, and delivery |
-| Computer output | Client prints state arrays | Eduardo's adapter needs an agreed recognized-output contract |
-
-No new public callback or hardware-input method is defined by this document.
-Model setters and codecs are usable APIs, but current nodes still execute
-fixture-driven paths. Client does not own or share Primary's `GlovePair`.
+Desktop models, fixtures, TCP/UDP/HTTP nodes and seven communication workflows
+remain available for independent development. Production runs only the combined
+streaming HTTP Client. Desktop Primary/Secondary processes still send fixtures;
+they are not ESP32 firmware or hardware input adapters.
 
 ## Role, hand, and finger-state contract
 
-Primary/Secondary are communication roles; Left/Right identify physical hands.
-Both Primary Right + Secondary Left and Primary Left + Secondary Right remain
-valid. Recognition must interpret physical positions, not assume Primary is right.
+Primary/Secondary are communication roles; Left/Right are physical hands.
+Production examples use Primary right and Secondary left. The API also supports
+Primary left and Secondary right. The first accepted POST fixes this mapping
+until restart; it cannot change within the running process.
 
-Each glove stores five Boolean values. Left order is pinky/ring/middle/index/thumb;
-right order is thumb/index/middle/ring/pinky. Combined state is left five then
-right five. Raw sensor readings are not this binary contract: the software does
-not define sensor units or thresholds. Anatomical finger access maps to stored
-positions; raw-array setters expect the already correct order. Details belong
-in [model architecture](architecture.md#finger-ordering).
+Logical values are integer 0 (inactive) or 1 (active) in JSON. Raw readings,
+sensor units, and thresholds are not defined by the API. Left array order is
+**pinky, ring, middle, index, thumb**; right is **thumb, index, middle, ring,
+pinky**. Combined ten-finger state is left five followed by right five. Never
+reverse arrays when changing Primary's physical hand. See [finger ordering](architecture.md#finger-ordering).
 
-Five shared fixtures provide repeatable inputs. TCP/UDP text codecs and the HTTP
-JSON codec are available; their exact representations remain canonical in
-[protocols](protocols.md) and [API](api.md). Do not transmit raw C++ object memory
-or introduce a separate HTTP fixture definition.
+## Skyler — sensors and team integration
 
-## Skyler — sensor acquisition
+Skyler owns sensor work, thresholds, calibration, and team integration. Convert
+readings to the logical values and physical slots above before transmission.
+This repository supplies the destination models and API; it does not implement
+that conversion algorithm, GPIO selection, or calibration storage.
 
-README identifies Skyler with sensors, thresholds, and calibration. It does not
-specify sensor models, GPIO pins, electrical properties, or numeric thresholds.
+Follow the [README quick start](../README.md#installation), then run
+`curl -i http://localhost:8000/health` for deployment availability and
+`curl -i http://localhost:8000/gloves` to inspect the current ten-finger snapshot.
+A 200 health response is independent of hardware; a 204 glove response means no
+sample yet. Use the smoke sequence below to separate server readiness from
+physical acquisition. Confirm finger mapping using known physical activations.
 
-| Requirement | Status in this repository | Decision needed |
-|---|---|---|
-| Logical finger representation | IMPLEMENTED | Preserve hand-specific slot mapping |
-| Raw-to-logical conversion | PARTIALLY IMPLEMENTED | Destination API exists; conversion algorithm does not |
-| Physical sensor acquisition | PLANNED | Hardware choice, reading interface, units |
-| ESP32 acquisition firmware | PLANNED | Firmware boundary and build/deployment environment |
-| Thresholds/calibration | PLANNED | Per-finger rules, storage, recalibration procedure |
-| Sampling cadence | UNKNOWN | Frequency and event timing |
-| Missing/bad sensor handling | UNKNOWN | Validity and recovery policy; Boolean arrays contain no validity field |
+## Esteban — ESP32 communication
 
-These statuses describe this repository, not private work a teammate may have
-elsewhere. Confirm external progress with Skyler before integration. Calibration
-and signal conversion cannot be inferred from the fact that `setState()` exists.
+Send to `http://<computer-LAN-IPv4>:8000/gloves` using POST and
+`Content-Type: application/json`. Replace the address with the host computer's
+reachable LAN IPv4, not ESP32 localhost. See [network setup](../README.md#running-the-api)
+for interface discovery, firewall and Wi-Fi isolation checks. Wi-Fi provisioning
+and discovery are external firmware responsibilities.
 
-## Esteban — hardware communication
+The exact combined body is:
 
-README assigns Secondary communication and a hardware transport adapter to
-Esteban. Desktop roles and hand identities are implemented. A hardware adapter,
-Wi-Fi provisioning, discovery, and production recovery are not.
+```json
+{
+  "role": "primary",
+  "hand": "right",
+  "index": 4,
+  "left": [0, 0, 1, 0, 0],
+  "right": [0, 1, 0, 0, 0]
+}
+```
 
-The team must confirm firmware capabilities, network topology, how roles/hands
-are assigned, where the receiving computer runs, and which existing payloads
-can be reused. Do not assume ESP32 implements every desktop transport. Numeric
-endpoint configuration is available on desktop; it is not device discovery.
-Logical role/hand identity is not a unique authenticated device identity.
+`hand` identifies Primary's physical hand; both arrays always keep their physical
+meaning. `role` must be `primary`. Index is an integer 0–4; each array contains
+exactly five integer binary values. Follow the specified producer sequence:
 
-| Desktop path | Integration implication |
-|---|---|
-| TCP | Ordered stream requires LF framing and closure semantics; no application acknowledgment or timeout |
-| UDP | Indexed datagrams tolerate reordering in simulation, but no delivery/retry/source-filter guarantee |
-| Combined HTTP | Primary sends both hands to Client and checks acceptance |
-| TCP/UDP-to-HTTP | Primary must receive, combine, and forward; failures can occur after downstream acceptance |
-| Direct HTTP | Both roles send independently to Client; pairing uses equal indices |
+```cpp
+i = (i + 1) % 5;
+```
 
-Choose a firmware transport based on actual support, topology, latency
-measurements, ordering/reliability needs, recovery, resource limits, and adapter
-complexity. No production transport or performance target is selected here.
+A successful POST returns **204 with no body**. It confirms only memory acceptance.
+400 indicates invalid fields/types/ranges or a query on POST; 409 indicates a
+valid individual shape in combined mode or a changed hand mapping; 415 indicates
+unsupported content type. Streaming accepts valid repeated indices with 204.
+See [API validation](api.md#json-validation) for all validation and error rules.
 
-## Nikita — recognition
+**Unconfirmed producer assumption:** keep one POST outstanding and settle its
+acknowledgment/retry before advancing to another sample. The server does not
+enforce this ordering. Concurrent commits, skipped/backwards indices, and
+retries all replace current state. A lost acknowledgment may follow acceptance;
+a delayed old retry can overwrite a later sensor state. Modulo-five values have
+no generation identifier, so the API cannot detect that age difference. Esteban
+must confirm actual sequencing, retry limits, reconnect behavior, and combined
+hand synchronization with Nikita/Wesley. No firmware changes are delivered here.
 
-README identifies Nikita with recognition, chord timing, and decoded-result
-delivery. Ten-value snapshots already exist through `GlovePair::getState()` and
-`parseState()`. Client receives combined states and prints them; HTTP additionally
-exposes latest-state inspection. There is no recognition execution hook in the
-current node runtime. GET polling is not a guaranteed sample feed.
+## Nikita — chord recognition
 
-A consumer could be integrated at combined-state production or Client reception,
-but placement and interface are PROPOSED, not existing public APIs. Recognition
-must define event timing, chord matching, state transitions, debounce, held-state
-repetition, invalid chords, output type, and error handling before integration.
-The model does not decide when a chord begins or ends.
+On the same computer, request `GET http://localhost:8000/gloves`:
+
+```bash
+curl -i http://localhost:8000/gloves
+```
+
+Before the first sample, expect **204** and do not JSON-decode its empty body.
+After the example POST, expect **200** with exactly:
+
+```json
+{"index":4,"left":[0,0,1,0,0],"right":[0,1,0,0,0]}
+```
+
+Use physical ordering above. Index wraps 4→0 and repeats across cycles; it is
+not a unique event ID, timestamp, or absolute freshness indicator. GET returns
+a snapshot and neither acknowledges nor consumes it. Multiple POSTs between
+polls can hide intermediate transitions. Repeated GETs can return the same state.
+No exactly-once delivery or delivery of every finger transition is promised.
+
+**Unconfirmed consumer assumption:** latest-state polling is sufficient for
+recognition. Nikita must confirm polling cadence and acceptable missed states,
+then define chord timing, debounce, releases, held-state repetition, unknown
+chords, and output behavior. No recognition callback or execution engine exists
+in Glover API; polling is the supplied external interface.
 
 ### Documented dictionary
 
@@ -149,19 +157,17 @@ for unknown chords, releases, repeated states, or separators between words.
 Dictionary maintenance ownership is UNKNOWN; Nikita and the team must confirm it.
 This table is the canonical documentation of those mappings.
 
-## Eduardo — Client and keyboard output
+## Eduardo — keyboard output
 
-README associates Eduardo with computer/keyboard output and the final result
-interface. The shared Glover Client currently receives/validates states; it
-prints arrays, not recognized words, and does not inject keyboard events.
-HTTP Client buffers a complete simulation batch and permits inspection. Those
-behaviors do not define a production recognition-to-keyboard stream.
+Glover API supplies glove states to recognition. Nikita's component supplies
+recognized output to Eduardo through the team's separate agreed interface.
+There is no recognized-word or keyboard-event HTTP endpoint. The API does not
+inject keyboard events. Finite Client prints state batches; streaming Client
+exposes snapshots without per-sample stdout.
 
-The production handoff needs decisions on text versus symbols/key events,
-encoding, destination, separators, special keys, repetition prevention, error
-reporting, and operating-system support. No keyboard adapter or OS event API is
-implemented. macOS desktop transport verification does not verify keyboard
-permissions or behavior on any OS.
+Text versus symbols/key events, encoding, destination, separators, special keys,
+repetition prevention, error reporting, and OS permissions/support remain team
+decisions. Docker and desktop transport tests do not verify keyboard behavior.
 
 ### Provisional decoded-results example
 
@@ -183,141 +189,39 @@ space. There are no escapes or embedded quotes. This is a standalone downstream
 example for independent development, not an implemented keyboard contract.
 Nikita and Eduardo must confirm its replacement or production interpretation.
 
-## Wesley — shared infrastructure
+## Wesley — API and deployment
 
-README assigns Wesley nodes, networking, and CLI maintenance. Current shared
-infrastructure includes models, Primary/Secondary/Client, TCP/UDP/HTTP, text and
-JSON codecs, fixtures, API contracts, and these references. These references cover the current HTTP/JSON infrastructure as well as TCP/UDP.
+Delivered locally: HTTP server and JSON validation, desktop networking and CLI,
+combined streaming, Docker packaging, installer, launcher, automated regressions,
+real deployment qualification, and deployment documentation. Production source
+is in `src/`, public headers in `include/`, dependencies in `third_party/`, and
+tests in `tests/`. [Testing evidence](testing.md#verification-evidence)
+distinguishes completed local checks from pending hosted CI and publication.
 
-Maintaining these shared boundaries does not assign Wesley every hardware,
-recognition, or keyboard design decision. PROPOSED: infrastructure changes should
-update their canonical reference and verification procedure in the same change,
-with affected teammates reviewing interface changes. Documentation review and
-new cross-component ownership require team agreement rather than inference.
+Physical ESP32 integration and end-to-end recognition/keyboard verification are
+pending. Wesley's API responsibility does not settle other components' algorithms
+or approve the provisional producer/consumer assumptions.
 
-## Unresolved conversion and streaming requirements
+## Connecting the team components
 
-| Question / requirement | Suggested decision participants | Why it matters / affected contract | Blocks |
-|---|---|---|---|
-| What raw readings, units, and per-finger mapping are produced? | Skyler, Esteban | Conversion into five logical slots | Hardware adapter |
-| How are thresholds and calibration selected/persisted? | Skyler | Repeatable binary state conversion | Reliable sensor input |
-| What cadence and debounce rules apply? | Skyler, Nikita | Timing of state updates and chord transitions | Live recognition |
-| What happens on failed or missing readings? | Skyler, Esteban, Wesley | Boolean state has no validity metadata | Robust hardware path |
-| How are two hands synchronized and stale readings handled? | Esteban, Nikita, Wesley | Meaning of a combined snapshot | Live paired input |
-| Which transport/topology, Wi-Fi setup, and device identities are used? | Esteban, hardware team | Endpoint and connection responsibilities | Firmware integration |
-| How are continuous samples identified, sessions begun, and indices reused? | Esteban, Wesley, Nikita | Existing five-sample completion and duplicate rules | Continuous streaming |
-| How are loss, disconnection, and reconnection handled? | Esteban, Wesley | Acceptance/replay/recovery policy | Production recovery |
-| Where and how does recognition consume states? | Nikita, Wesley, Eduardo | Missing execution hook and processing placement | Recognition integration |
-| Who owns dictionary changes and chord-to-symbol representation? | Nikita and team | Documented mappings versus executable lookup | Recognition contract |
-| What are release, repetition, invalid-chord, and transition rules? | Nikita, Skyler | Recognition event timing | Repeatable recognition |
-| What output type, encoding, and error contract connect recognition to output? | Nikita, Eduardo | Missing decoded-result interface | Keyboard handoff |
-| Which OS, output destination, special keys, and repetition policy? | Eduardo, Nikita | Keyboard adapter and event semantics | Keyboard integration |
-| Who approves protocol/version changes and acceptance records? | Wesley and affected owners | Compatibility and documentation ownership | Shared interface changes |
+Use the [README smoke sequence](../README.md#http-api) on a fresh server without
+another producer. Then connect the Primary ESP32 through the LAN endpoint and
+inspect known physical activations before connecting recognition. If changing
+Primary's hand from the mock example, stop/relaunch first to reset mapping.
+Physical and downstream integration remain unverified.
 
-These are UNKNOWN requirements, not selected algorithms or approved assignments.
-None blocks continued desktop fixture verification or independent component work.
-Do not choose sensor values, rates, latency budgets, or OS APIs by assumption.
+## Integration readiness and remaining decisions
 
-Current UDP/HTTP sessions have indices 0–4 and stop accepting new sample slots
-once filled; reuse conflicts in a retained HTTP session. TCP Client can accept
-other frame counts, but the mock relay requires five plus EOF. Thus none of the
-current simulations supplies a complete continuous-streaming contract. Define
-what happens after sample five, session reset, missed readings, synchronization,
-recognition delivery, and reconnection before implementing production streaming.
-No current protocol change is proposed as part of this documentation task.
+| Boundary | Established | Still needs confirmation/verification |
+|---|---|---|
+| API deployment | Combined streaming on HTTP port 8000; Docker/Linux ARM64 qualified | Publication and final hosted CI; physical LAN connectivity |
+| Sensors (Skyler) | Logical binary destination and physical ordering | Raw readings, calibration, cadence, invalid/missing readings |
+| Communication (Esteban) | Primary combined POST; modulo-five reuse | Actual firmware behavior, one outstanding POST, retries/reconnects, hand synchronization |
+| Recognition (Nikita) | Combined snapshot GET and dictionary documentation | Polling sufficiency, timing, missed transitions, runtime dictionary ownership |
+| Keyboard (Eduardo) | Separate recognition-to-output boundary | Output representation, OS integration, permissions, repetition/error semantics |
+| Shared changes (Wesley and affected owners) | Canonical docs and regression suite | Review of interface changes and final hardware acceptance |
 
-## Integration readiness
-
-Owners below reflect README roles; expanded cross-component decisions are
-suggested participants and need confirmation.
-
-| Component | Current status | Owner / participants | Next decision |
-|---|---|---|---|
-| Glove/GlovePair | IMPLEMENTED | Shared infrastructure; Skyler consumes | Hardware-to-slot mapping |
-| Desktop nodes/transports/codecs/CLI/API | IMPLEMENTED | Wesley; Esteban for adapter use | Firmware compatibility and production lifecycle |
-| Physical acquisition | PLANNED, not implemented here | Skyler | Sensor output interface |
-| Calibration/conversion | PARTIALLY IMPLEMENTED destination only | Skyler | Conversion rules |
-| Hardware communication adapter | PLANNED | Esteban | Transport and topology |
-| Continuous paired streaming | UNKNOWN contract | Esteban, Wesley, Nikita | Session, identity, synchronization, recovery |
-| Recognition | PLANNED, not integrated | Nikita | Execution hook and output contract |
-| Dictionary runtime/maintenance | Documented mappings; UNKNOWN ownership | Nikita/team | Representation and approval process |
-| Keyboard output | PLANNED, not integrated | Eduardo | OS/output interface |
-| Decoded-text handoff | Provisional example only | Nikita, Eduardo | Production semantics |
-
-## Independent development and proposed sequence
-
-Teams can use existing fixed inputs without waiting for hardware: Skyler can
-validate conversion against known finger positions; Esteban can verify codecs
-and desktop paths; Nikita can develop recognition against ten-value snapshots;
-Eduardo can independently consume the provisional decoded example after agreeing
-its interpretation. These are development opportunities, not wired runtime paths.
-
-PROPOSED dependency order, not an approved schedule:
-
-1. Confirm raw sensor representation, physical mapping, calibration, and failures.
-2. Confirm firmware transport/topology and design the hardware conversion adapter.
-3. Approve a live session/sampling/recovery contract before extending fixed indices.
-4. Demonstrate one physical glove producing valid logical states and transmitting.
-5. Demonstrate both hands yielding correctly ordered, appropriately paired states.
-6. Agree recognition placement, timing, dictionary ownership, and output contract;
-   this design and fixture-based development can proceed alongside hardware work.
-7. Connect recognition through an explicitly implemented hook and verify it.
-8. Agree keyboard handoff and OS scope; downstream fixture development can proceed
-   independently, then integrate the keyboard adapter.
-9. Verify the end-to-end hardware path, failure recovery, and regression workflows.
-
-Preserve current desktop behavior while interfaces are designed. Do not repurpose
-GET latest-state inspection into a reliable event queue without an approved change.
-
-## Proposed integration acceptance criteria
-
-These are future criteria, not completed tests or numeric performance targets:
-
-- Known physical finger activations map to the correct five logical positions.
-- Both role/hand assignments produce the same physically ordered ten-value state.
-- Conversion handles calibration and missing readings according to the agreed rules.
-- Communication validates payloads and reports loss/disconnection/recovery as agreed.
-- Continuous operation proceeds beyond five samples under the approved new contract.
-- A recorded state-transition sequence yields repeatable recognition events,
-  including unknown chords, release, and held/repeated states.
-- Recognized output reaches the agreed destination exactly as specified, including
-  literal spaces/special keys and repetition prevention.
-- Each supported OS has explicit keyboard verification evidence.
-- An end-to-end hardware demonstration records inputs, combined states, recognition
-  results, actual output, and failure behavior; existing desktop regressions pass.
-
-## Contributor and assistant workflow
-
-Read the repository and your assigned component before proposing changes. Use
-model, codec, and node headers plus implementations rather than a CLI transcript
-alone. Preserve physical finger order, dictionary mappings, wire formats, and CLI
-behavior unless the team explicitly agrees to change them. Use fixed inputs
-while upstream hardware or downstream interfaces are absent.
-
-Describe the exact component scope, existing input/output contract, and APIs to
-reuse. Distinguish executed verification from inspection and untested assumptions.
-For manual instructions, label terminals and guide one scenario at a time. Keep
-changes reviewable; do not stage, commit, or push without authorization.
-
-BLE is deferred, not active code. The previous macOS experiment is preserved at
-commit `7dd12177081c26dcbe8b4203c8b9711db111a043`. Plover compatibility remains a
-future goal outside the MVP; it is not an implemented keyboard interface.
-
-## Available now and open work
-
-Available now: desktop models, five mock samples, TCP/UDP/HTTP communication,
-JSON submissions, Client state inspection, and combined state output. Not yet
-available: real ESP32 acquisition, continuous hardware streaming, production
-connection recovery, integrated chord recognition, or keyboard event generation.
-
-Raw sensor format, conversion, calibration, cadence, firmware transport,
-synchronization, continuous identities/sessions, recognition hook/output, dictionary
-ownership, and keyboard delivery remain unresolved as identified above. This
-reference records boundaries; it does not turn them into approved requirements.
-
-Evidence: [README team assignments](../README.md#team-integration),
-[Glove API](../include/glove/glove.hpp), [pair API](../include/glove/pair.hpp),
-[Primary](../src/nodes/primary.cpp), [Secondary](../src/nodes/secondary.cpp),
-[Client](../src/nodes/client.cpp), [fixtures](../src/mock.cpp), and the linked
-codec/protocol references. No recognition or keyboard execution implementation
-was found in `include/` or `src/` during this documentation pass.
+The production HTTP topology and rollover requirement are selected by Skyler's
+specification. Exceptional ordering and downstream polling sufficiency remain
+provisional, not approved merely because tests verify their implementation.
+Desktop individual HTTP and finite TCP/UDP workflows retain their own lifecycle.
