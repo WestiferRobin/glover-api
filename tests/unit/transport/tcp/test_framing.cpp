@@ -1,5 +1,6 @@
 #include "test_support.hpp"
-#include <transport/tcp/detail/framing.hpp>
+#include <transport/tcp/framing.hpp>
+#include <transport/tcp/server.hpp>
 #include <vector>
 
 void test::framing(Runner& runner) {
@@ -7,7 +8,7 @@ void test::framing(Runner& runner) {
     // Every split includes empty chunks and boundaries inside/after LF frames.
     for (std::size_t split=0; split<=wire.size(); ++split) {
         runner.run("TcpFraming_EveryTwoChunkSplit_" + show(split), [=] {
-            tcp_detail::LineFramer framer;
+            ::transport::tcp::LineFramer framer;
             std::vector<std::string> frames;
             const auto collect = [&](const std::string& frame) { frames.push_back(frame); };
             framer.consume(std::string_view(wire).substr(0,split),collect);
@@ -17,7 +18,7 @@ void test::framing(Runner& runner) {
         });
     }
     runner.run("TcpFraming_ByteChunksPreserveCRAndNUL", [] {
-        tcp_detail::LineFramer framer;
+        ::transport::tcp::LineFramer framer;
         std::vector<std::string> frames;
         const auto collect = [&](const std::string& frame) { frames.push_back(frame); };
         const std::string wire("a\r\nb\0c\n",7);
@@ -26,7 +27,7 @@ void test::framing(Runner& runner) {
         equal(frames,(std::vector<std::string>{"a\r",std::string("b\0c",3)}));
     });
     runner.run("TcpFraming_UnterminatedEOFAndRetainedBuffer", [] {
-        tcp_detail::LineFramer framer;
+        ::transport::tcp::LineFramer framer;
         std::vector<std::string> frames;
         const auto collect = [&](const std::string& frame) { frames.push_back(frame); };
         framer.consume("first\npar",collect);
@@ -37,7 +38,7 @@ void test::framing(Runner& runner) {
         equal(frames,(std::vector<std::string>{"first","partial","next"}));
     });
     runner.run("TcpFraming_EmptyInputAndEmptyFrames", [] {
-        tcp_detail::LineFramer framer;
+        ::transport::tcp::LineFramer framer;
         std::vector<std::string> frames;
         const auto collect = [&](const std::string& frame) { frames.push_back(frame); };
         framer.consume("",collect);
@@ -48,10 +49,10 @@ void test::framing(Runner& runner) {
         equal(frames,(std::vector<std::string>{"",""}));
     });
     runner.run("TcpFraming_MaximumLengthResetsAfterLF", [] {
-        tcp_detail::LineFramer framer;
+        ::transport::tcp::LineFramer framer;
         std::vector<std::string> frames;
         const auto collect = [&](const std::string& frame) { frames.push_back(frame); };
-        const std::string maximum(TcpServer::MAX_MESSAGE_BYTES,'x');
+        const std::string maximum(::transport::tcp::TcpServer::MAX_MESSAGE_BYTES,'x');
         framer.consume(maximum,collect);
         equal(frames.size(),std::size_t{0});
         throws<std::runtime_error>([&] { framer.finish(); });
@@ -61,12 +62,12 @@ void test::framing(Runner& runner) {
     });
     for (bool fragmented : {false,true}) {
         runner.run("TcpFraming_RejectsOversize_" + show(fragmented), [=] {
-            tcp_detail::LineFramer framer;
+            ::transport::tcp::LineFramer framer;
             std::size_t callbacks=0;
             const auto collect = [&](const std::string&) { ++callbacks; };
-            if (fragmented) framer.consume(std::string(TcpServer::MAX_MESSAGE_BYTES,'x'),collect);
+            if (fragmented) framer.consume(std::string(::transport::tcp::TcpServer::MAX_MESSAGE_BYTES,'x'),collect);
             throws<std::length_error>([&] {
-                framer.consume(fragmented ? "x" : std::string(TcpServer::MAX_MESSAGE_BYTES+1,'x')+"\n",collect);
+                framer.consume(fragmented ? "x" : std::string(::transport::tcp::TcpServer::MAX_MESSAGE_BYTES+1,'x')+"\n",collect);
             });
             equal(callbacks,std::size_t{0});
         });

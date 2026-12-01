@@ -1,18 +1,23 @@
 #include <transport/http/server.hpp>
-#include <httplib.h>
 
-#include <arpa/inet.h>
 #include <algorithm>
+#include <arpa/inet.h>
+#include <httplib.h>
 #include <map>
 #include <mutex>
 #include <stdexcept>
 #include <utility>
 
+namespace transport::http {
+
 namespace {
+constexpr unsigned GET_METHOD = 1;
+constexpr unsigned POST_METHOD = 2;
+constexpr unsigned GET_AND_POST_METHODS = GET_METHOD | POST_METHOD;
+
 bool hasControlCharacters(const std::string& value) {
-    return std::any_of(value.begin(), value.end(), [](unsigned char byte) {
-        return byte < 32 || byte == 127;
-    });
+    return std::any_of(value.begin(), value.end(),
+                       [](unsigned char byte) { return byte < 32 || byte == 127; });
 }
 
 std::string exactPattern(const std::string& path) {
@@ -42,8 +47,7 @@ struct HttpServer::Impl {
     // Method availability only; cpp-httplib owns and dispatches the handlers.
     std::map<std::string, unsigned> routes;
 
-    Impl(const std::string& address, std::uint16_t port)
-        : address(address), port(port) {
+    Impl(const std::string& address, std::uint16_t port) : address(address), port(port) {
         in_addr parsed{};
         if (address.find('\0') != std::string::npos ||
             inet_pton(AF_INET, address.c_str(), &parsed) != 1 || port == 0) {
@@ -60,32 +64,34 @@ struct HttpServer::Impl {
         server.set_read_timeout(5, 0);
         server.set_write_timeout(5, 0);
         server.set_keep_alive_max_count(1);
-        server.set_pre_routing_handler([this](const httplib::Request& request,
-                                              httplib::Response& response) {
-            const auto route = routes.find(request.path);
-            const unsigned method = request.method == "GET" ? 1 :
-                                    request.method == "POST" ? 2 : 0;
-            if (route == routes.end()) {
-                response.status = 404;
-                response.set_content("Not Found", "text/plain");
-            } else if ((route->second & method) == 0) {
-                response.status = 405;
-                response.set_header("Allow", route->second == 3 ? "GET, POST" :
-                                             route->second == 1 ? "GET" : "POST");
-                response.set_content("Method Not Allowed", "text/plain");
-            } else if (request.is_multipart_form_data()) {
-                response.status = 415;
-                response.set_content("Multipart bodies are not supported", "text/plain");
-            } else {
-                return httplib::Server::HandlerResponse::Unhandled;
-            }
-            return httplib::Server::HandlerResponse::Handled;
-        });
-        server.set_exception_handler([](const httplib::Request&,
-                                        httplib::Response& response, std::exception_ptr) {
-            response.status = 500;
-            response.set_content("Internal Server Error", "text/plain");
-        });
+        server.set_pre_routing_handler(
+            [this](const httplib::Request& request, httplib::Response& response) {
+                const auto route = routes.find(request.path);
+                const unsigned method = request.method == "GET"    ? GET_METHOD
+                                        : request.method == "POST" ? POST_METHOD
+                                                                   : 0;
+                if (route == routes.end()) {
+                    response.status = 404;
+                    response.set_content("Not Found", "text/plain");
+                } else if ((route->second & method) == 0) {
+                    response.status = 405;
+                    response.set_header("Allow", route->second == GET_AND_POST_METHODS ? "GET, POST"
+                                                 : route->second == GET_METHOD         ? "GET"
+                                                                                       : "POST");
+                    response.set_content("Method Not Allowed", "text/plain");
+                } else if (request.is_multipart_form_data()) {
+                    response.status = 415;
+                    response.set_content("Multipart bodies are not supported", "text/plain");
+                } else {
+                    return httplib::Server::HandlerResponse::Unhandled;
+                }
+                return httplib::Server::HandlerResponse::Handled;
+            });
+        server.set_exception_handler(
+            [](const httplib::Request&, httplib::Response& response, std::exception_ptr) {
+                response.status = 500;
+                response.set_content("Internal Server Error", "text/plain");
+            });
     }
 
     void add(const std::string& path, Handler handler, unsigned method) {
@@ -95,7 +101,8 @@ struct HttpServer::Impl {
         }
         if (!handler || path.empty() || path.front() != '/' ||
             path.find_first_of(" ?#") != std::string::npos || hasControlCharacters(path)) {
-            throw std::invalid_argument("HTTP route requires a handler and an absolute path without query or fragment");
+            throw std::invalid_argument(
+                "HTTP route requires a handler and an absolute path without query or fragment");
         }
         const auto existing = routes.find(path);
         if (existing != routes.end() && (existing->second & method)) {
@@ -105,15 +112,15 @@ struct HttpServer::Impl {
                                                        httplib::Response& response) {
             const auto result = handler({request.method, request.path, request.body,
                                          request.get_header_value("Content-Type"), request.target});
-            if (result.status < 200 || result.status > 599 ||
-                result.contentType.empty() || hasControlCharacters(result.contentType)) {
+            if (result.status < 200 || result.status > 599 || result.contentType.empty() ||
+                hasControlCharacters(result.contentType)) {
                 throw std::invalid_argument("Invalid HTTP handler response");
             }
             response.status = result.status;
             response.set_content(result.body, result.contentType);
         };
         const auto pattern = exactPattern(path);
-        if (method == 1) {
+        if (method == GET_METHOD) {
             server.Get(pattern, std::move(callback));
         } else {
             server.Post(pattern, std::move(callback));
@@ -130,11 +137,11 @@ HttpServer::~HttpServer() {
 }
 
 void HttpServer::get(const std::string& path, Handler handler) {
-    impl->add(path, std::move(handler), 1);
+    impl->add(path, std::move(handler), GET_METHOD);
 }
 
 void HttpServer::post(const std::string& path, Handler handler) {
-    impl->add(path, std::move(handler), 2);
+    impl->add(path, std::move(handler), POST_METHOD);
 }
 
 void HttpServer::run() {
@@ -145,8 +152,8 @@ void HttpServer::run() {
         }
         impl->started = true;
         if (!impl->server.bind_to_port(impl->address, impl->port)) {
-            throw std::runtime_error("HTTP bind/listen failed at " + impl->address +
-                                     ":" + std::to_string(impl->port));
+            throw std::runtime_error("HTTP bind/listen failed at " + impl->address + ":" +
+                                     std::to_string(impl->port));
         }
     }
     bool success;
@@ -173,3 +180,4 @@ void HttpServer::stop() {
     impl->stopped = true;
     impl->server.stop();
 }
+} // namespace transport::http

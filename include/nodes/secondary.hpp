@@ -1,17 +1,20 @@
-#ifndef SECONDARY_HPP
-#define SECONDARY_HPP
+#ifndef GLOVER_NODES_SECONDARY_HPP
+#define GLOVER_NODES_SECONDARY_HPP
 
-#include "node.hpp"
 #include "network.hpp"
+#include "node.hpp"
 #include <glove/glove.hpp>
 #include <transport/tcp/client.hpp>
-#include <optional>
+
 #include <cstdint>
+#include <optional>
 #include <string>
 
+namespace nodes {
+
 class Secondary : public Node {
-    Glove glove;
-    std::optional<TcpClient> connection;
+    ::glove::Glove glove;
+    std::optional<::transport::tcp::TcpClient> connection;
     bool udpMode = false;
     std::string udpPeer;
     std::uint16_t udpPort = 0;
@@ -24,9 +27,11 @@ class Secondary : public Node {
 
 public:
     Secondary();
-    Secondary(Hand hand, const std::string& peer, std::uint16_t port,
+    Secondary(::glove::Hand hand, const std::string& peer, std::uint16_t port,
               NodeTransport transport = NodeTransport::Tcp);
     void run() override;
 };
 
-#endif // SECONDARY_HPP
+} // namespace nodes
+
+#endif // GLOVER_NODES_SECONDARY_HPP

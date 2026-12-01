@@ -1,8 +1,12 @@
-#ifndef GLOVE_PAIR_HPP
-#define GLOVE_PAIR_HPP
+#ifndef GLOVER_GLOVE_PAIR_HPP
+#define GLOVER_GLOVE_PAIR_HPP
+
+#include <glove/glove.hpp>
 
 #include <array>
-#include <glove/glove.hpp>
+#include <cstddef>
+
+namespace glove {
 
 constexpr std::size_t PAIR_FINGER_COUNT = FINGER_COUNT * 2;
 
@@ -29,4 +33,6 @@ public:
     void setRightState(const std::array<bool, FINGER_COUNT>& state);
 };
 
-#endif // GLOVE_PAIR_HPP
+} // namespace glove
+
+#endif // GLOVER_GLOVE_PAIR_HPP

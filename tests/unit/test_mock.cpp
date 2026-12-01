@@ -11,16 +11,16 @@ std::string oracle(const std::filesystem::path& directory) {
     return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 // Deliberately does not call a production codec to interpret expected values.
-std::vector<std::array<bool, PAIR_FINGER_COUNT>> expectedStates(const std::string& text) {
+std::vector<std::array<bool, ::glove::PAIR_FINGER_COUNT>> expectedStates(const std::string& text) {
     test::check(!text.empty() && text.back() == '\n', "oracle ends with LF");
     std::istringstream input(text);
-    std::vector<std::array<bool, PAIR_FINGER_COUNT>> states;
+    std::vector<std::array<bool, ::glove::PAIR_FINGER_COUNT>> states;
     std::string line;
     while (std::getline(input, line)) {
         test::equal(line.size(), std::size_t{21});
         test::equal(line.front(), '[');
         test::equal(line.back(), ']');
-        std::array<bool, PAIR_FINGER_COUNT> state{};
+        std::array<bool, ::glove::PAIR_FINGER_COUNT> state{};
         for (std::size_t i = 0; i < state.size(); ++i) {
             test::check(line[1+2*i] == '0' || line[1+2*i] == '1', "oracle bit is binary");
             state[i] = line[1+2*i] == '1';
@@ -36,28 +36,28 @@ std::vector<std::array<bool, PAIR_FINGER_COUNT>> expectedStates(const std::strin
 void test::mock(Runner& runner) {
     runner.run("Mock_CanonicalValuesAndSequence", [&] {
         const auto states = expectedStates(oracle(runner.fixtures));
-        const auto& samples = mockSamples();
+        const auto& samples = ::mock::mockSamples();
         equal(samples.size(), std::size_t{5});
         for (std::size_t i = 0; i < samples.size(); ++i) {
-            for (std::size_t finger = 0; finger < FINGER_COUNT; ++finger) {
+            for (std::size_t finger = 0; finger < ::glove::FINGER_COUNT; ++finger) {
                 equal(samples[i].left[finger], states[i][finger]);
-                equal(samples[i].right[finger], states[i][finger+FINGER_COUNT]);
+                equal(samples[i].right[finger], states[i][finger+::glove::FINGER_COUNT]);
             }
         }
     });
-    for (auto leftRole : {GloveRole::Primary, GloveRole::Secondary}) {
+    for (auto leftRole : {::glove::GloveRole::Primary, ::glove::GloveRole::Secondary}) {
         runner.run("Mock_ExactOutputBothAssignments_" + show(leftRole), [&runner,leftRole] {
             const auto text = oracle(runner.fixtures);
             const auto states = expectedStates(text);
-            GlovePair pair(Glove(Hand::Left,leftRole), Glove(Hand::Right,
-                leftRole == GloveRole::Primary ? GloveRole::Secondary : GloveRole::Primary));
+            ::glove::GlovePair pair(::glove::Glove(::glove::Hand::Left,leftRole), ::glove::Glove(::glove::Hand::Right,
+                leftRole == ::glove::GloveRole::Primary ? ::glove::GloveRole::Secondary : ::glove::GloveRole::Primary));
             std::ostringstream output;
             std::size_t i = 0;
-            for (const auto& sample : mockSamples()) {
+            for (const auto& sample : ::mock::mockSamples()) {
                 pair.setLeftState(sample.left);
                 pair.setRightState(sample.right);
                 equal(pair.getState(), states.at(i++));
-                printMockState(output, pair.getState());
+                ::mock::printMockState(output, pair.getState());
             }
             equal(output.str(), text);
         });
@@ -72,7 +72,7 @@ void test::mock(Runner& runner) {
         };
         {
             Restore restore{std::cout.rdbuf(output.rdbuf())};
-            runMock();
+            ::mock::runMock();
         }
         equal(output.str(), expected);
     });

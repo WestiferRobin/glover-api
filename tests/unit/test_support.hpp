@@ -131,5 +131,6 @@ void udpEnvelope(Runner&);
 void framing(Runner&);
 void gloveJson(Runner&);
 void parser(Runner&);
+void httpSession(Runner&);
 } // namespace test
 #endif

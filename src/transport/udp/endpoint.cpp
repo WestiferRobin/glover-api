@@ -1,13 +1,12 @@
-#ifndef GLOVER_UDP_SOCKET_HPP
-#define GLOVER_UDP_SOCKET_HPP
+#include <transport/udp/endpoint.hpp>
 
 #include <arpa/inet.h>
 #include <cstdint>
 #include <stdexcept>
-#include <string>
 
-namespace udp_detail {
-inline sockaddr_in endpoint(const std::string& address, int port) {
+namespace transport::udp {
+
+sockaddr_in endpoint(const std::string& address, int port) {
     if (port < 1 || port > 65535) {
         throw std::invalid_argument("UDP port must be from 1 to 65535");
     }
@@ -20,6 +19,4 @@ inline sockaddr_in endpoint(const std::string& address, int port) {
     }
     return result;
 }
-}
-
-#endif
+} // namespace transport::udp

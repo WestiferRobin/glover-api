@@ -1,5 +1,7 @@
-#ifndef NODE_HPP
-#define NODE_HPP
+#ifndef GLOVER_NODES_NODE_HPP
+#define GLOVER_NODES_NODE_HPP
+
+namespace nodes {
 
 class Node {
 public:
@@ -7,4 +9,6 @@ public:
     virtual void run() = 0;
 };
 
-#endif // NODE_HPP
+} // namespace nodes
+
+#endif // GLOVER_NODES_NODE_HPP

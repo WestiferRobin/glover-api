@@ -1,24 +1,28 @@
-#ifndef PRIMARY_HPP
-#define PRIMARY_HPP
+#ifndef GLOVER_NODES_PRIMARY_HPP
+#define GLOVER_NODES_PRIMARY_HPP
 
-#include "node.hpp"
 #include "network.hpp"
+#include "node.hpp"
 #include <glove/pair.hpp>
 #include <transport/tcp/client.hpp>
 #include <transport/tcp/server.hpp>
-#include <optional>
-#include <cstdint>
-#include <string>
-#include <chrono>
 #include <transport/udp/receiver.hpp>
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+
+namespace nodes {
 
 class Primary : public Node {
 private:
-    GlovePair gloves;
-    Hand localHand;
-    std::optional<TcpServer> upstream;
-    std::optional<TcpClient> connection;
-    std::optional<UdpReceiver> udpUpstream;
+    ::glove::GlovePair gloves;
+    ::glove::Hand localHand;
+    std::optional<::transport::tcp::TcpServer> upstream;
+    std::optional<::transport::tcp::TcpClient> connection;
+    std::optional<::transport::udp::UdpReceiver> udpUpstream;
     std::string udpPeer;
     std::uint16_t udpPort = 0;
     std::chrono::milliseconds udpTimeout = UDP_SESSION_TIMEOUT;
@@ -32,11 +36,11 @@ private:
     void runUdp();
 
 public:
-    explicit Primary(Hand hand = Hand::Right);
-    Primary(Hand hand, const std::string& peer, std::uint16_t port,
+    explicit Primary(::glove::Hand hand = ::glove::Hand::Right);
+    Primary(::glove::Hand hand, const std::string& peer, std::uint16_t port,
             NodeTransport transport = NodeTransport::Tcp,
             HttpSubmissionMode submission = HttpSubmissionMode::Combined);
-    Primary(Hand hand, const std::string& bindAddress, std::uint16_t listenPort,
+    Primary(::glove::Hand hand, const std::string& bindAddress, std::uint16_t listenPort,
             const std::string& peer, std::uint16_t port,
             NodeTransport transport = NodeTransport::Tcp,
             std::chrono::milliseconds timeout = UDP_SESSION_TIMEOUT,
@@ -44,4 +48,6 @@ public:
     void run() override;
 };
 
-#endif // PRIMARY_HPP
+} // namespace nodes
+
+#endif // GLOVER_NODES_PRIMARY_HPP

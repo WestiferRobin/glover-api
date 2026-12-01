@@ -2,8 +2,6 @@
 
 Run commands from the repository root using `./build/glove`. The CLI selects
 local simulation, a Primary/Secondary/Client node, or a generic HTTP request.
-`cli::parse()` validates options and constructs configuration/nodes without
-running them; `main.cpp` executes the selected action and reports errors.
 
 See [architecture](architecture.md) for ownership, [protocols](protocols.md)
 for TCP/UDP wire behavior, and [HTTP API](api.md) for routes and JSON contracts.
@@ -21,9 +19,8 @@ make
 ```
 
 `make` defaults to `all`; `make run` builds and runs the default simulation.
-`make clean` removes the executable. These are existing build commands, not new
-targets. See [README prerequisites](../README.md#requirements) for platform
-requirements. Help aliases are top-level commands only: `primary --help` and
+`make clean` removes the application and test executables. See
+[development prerequisites](../README.md#development-and-testing). Help aliases are top-level commands only: `primary --help` and
 `http --help` are not supported help forms.
 
 ## Command inventory
@@ -59,8 +56,9 @@ the HTTP media-type contract explicitly says otherwise.
 | `--listen-port` | Decimal integer 1–65535 | Required with Primary `--bind` | No default; relay upstream listener port |
 | `--upstream-transport` | `tcp`, `udp` | Required for HTTP Primary relay; invalid elsewhere | Absent for direct sending; TCP/UDP relays implicitly match outbound transport |
 | `--submission` | `combined`, `individual` | Optional for HTTP Primary/Client only | `combined`; HTTP relay must remain combined |
-| `--timeout-ms` | Decimal integer 1..INT_MAX (2147483647 on the current target) | Optional for UDP Primary/Client, HTTP Client, HTTP Primary with UDP upstream | Pure UDP: 5000; HTTP Client and UDP-to-HTTP relay: 30000; total receive budget |
-| `--stay-open` | `true`, `false` | Optional for HTTP Client only | `true`; retain completed session for inspection |
+| `--timeout-ms` | Decimal integer 1..INT_MAX (2147483647 on the current target) | Optional for UDP Primary/Client, finite HTTP Client, HTTP Primary with UDP upstream | Pure UDP: 5000; HTTP Client and UDP-to-HTTP relay: 30000; total receive budget |
+| `--stream` | `true`, `false` | HTTP Client only; true requires combined and forbids explicit timeout/stay-open | `false`; true enables continuous snapshots |
+| `--stay-open` | `true`, `false` | Optional for finite HTTP Client only | `true`; retain completed session for inspection |
 | `--path` | Absolute request path starting `/`, optionally encoded query | Required for generic HTTP | No default; no spaces, fragments, controls, or leading `//` |
 | `--body` | One shell argument, including empty or option-like text | Required for generic HTTP POST only | No default; request bytes available through argv |
 | `--content-type` | Nonempty, no control characters | Optional for generic HTTP POST only | `text/plain`; explicitly use `application/json` for glove submissions |
@@ -79,9 +77,8 @@ falling back. Shell arguments cannot contain embedded NUL bytes.
 
 ## Primary
 
-Bare `primary` runs locally. Supplying any option enters network configuration;
-even `primary --hand left` alone fails. Every network mode requires
-`--transport`, `--peer`, and `--port`; `--hand` is optional and defaults right.
+Any Primary option selects network configuration: even `primary --hand left`
+requires transport, peer and port. Hand defaults right.
 
 | Mode | Additional configuration | Behavior and completion |
 |---|---|---|
@@ -93,24 +90,16 @@ even `primary --hand left` alone fails. Every network mode requires
 | TCP-to-HTTP relay | `--upstream-transport tcp`, `--bind`, `--listen-port` | Receives TCP hands and sends combined HTTP; five plus EOF upstream |
 | UDP-to-HTTP relay | `--upstream-transport udp`, `--bind`, `--listen-port`; optional timeout | Indexed UDP reception and combined HTTP forwarding |
 
-Primary relay bind and listen-port options must appear together. UDP has no
-two-node Primary mode. HTTP relay requires explicit upstream selection and
-combined submission. `--stay-open` is not a Primary option. Successful network
-Primary is silent on stdout/stderr; local Primary prints five snapshots.
-Failures report diagnostics and exit 1; earlier forwarded states are not undone.
+Relay bind/listen-port must appear together. UDP requires a relay; HTTP relay
+requires explicit TCP/UDP upstream and combined submission. Primary has no
+stay-open option. Forwarded samples are not rolled back after later failures.
 
 ## Secondary
 
-Network Secondary requires transport, peer, port, and an explicit hand. TCP/UDP
-send that hand to Primary; HTTP sends individual JSON directly to Client.
-Secondary selects the same physical hand from every shared fixture. It sends
-five samples and exits 0 on successful execution, with empty stdout/stderr.
-TCP closes after sending; UDP send success is not remote acknowledgment; HTTP
-requires a 204 for each request. Sender success does not prove Client completion.
-
-Secondary accepts neither `--submission` nor `--timeout-ms`, regardless of
-transport. It does not accept listener, upstream, or stay-open options.
-Bare Secondary remains a startup smoke test.
+Requires transport, peer, port and hand; sends five fixture samples. TCP/UDP
+send one hand to Primary; HTTP sends individual JSON to Client. No submission,
+timeout, listener, upstream, stay-open or stream options are accepted.
+HTTP senders require 204; UDP send success does not prove receipt.
 
 ## Client
 
@@ -121,43 +110,36 @@ listen-port, or upstream option.
 |---|---|---|
 | TCP | None | Parses/prints combined frames immediately; clean EOF succeeds without enforcing a count of five |
 | UDP | Timeout | Buffers five unique indexed states and prints only a successful complete batch in index order |
-| HTTP | Submission, timeout, stay-open | Hosts API; combines indexed individual submissions or accepts combined states; prints complete batch once |
+| HTTP | Submission, timeout, stay-open, stream | Default finite mode prints one complete batch; explicit combined stream exposes current snapshots continuously |
 
-HTTP Client defaults to combined submission, 30000 ms, and stay-open true.
-Individual mode requires both roles at every index. With stay-open true, a
-complete session remains available for inspection until Ctrl-C/SIGTERM; that
-completed shutdown exits 0. With false, it stops automatically after completion.
-Incomplete timeout or HTTP shutdown exits 1 without partial batch output.
-See [API lifecycle](api.md#session-lifecycle-and-concurrency) for details.
+Finite HTTP defaults: combined, 30000 ms, stay-open true. Individual mode needs
+both roles at every index. Completion prints once; stay-open false then exits,
+true permits inspection until SIGINT/SIGTERM. Incomplete shutdown/timeout exits 1.
+[API](api.md#session-lifecycle-and-concurrency) defines full lifecycle semantics.
+TCP/UDP reject submission and stay-open; TCP also rejects timeout.
 
-`--submission` and `--stay-open` are invalid for TCP/UDP. TCP Client rejects
-`--timeout-ms`. Bare Client only prints its startup message.
+### Continuous HTTP Client
 
-## Configuration compatibility
+```bash
+./build/glove client --transport http --bind 0.0.0.0 --port 8000 --submission combined --stream true
+```
 
-“Submission” below describes application data; the `--submission` flag itself
-is accepted only for HTTP Primary/Client.
+`--stream true` is valid only for HTTP Client with combined submissions. Explicit
+`--timeout-ms` and `--stay-open` are rejected when streaming is enabled. The option
+accepts only literal `true` or `false`; duplicate options are rejected. Even
+`--stream false` is invalid on TCP/UDP or other nodes. Omitting the option or using
+`--stream false` retains existing finite defaults, individual mode, and lifecycle.
 
-| Node | Transport | Upstream | Submission / operation |
-|---|---|---|---|
-| Primary | TCP | None | Combined sender |
-| Primary | TCP | TCP (implicit) | Combined relay |
-| Primary | UDP | UDP (implicit) | Combined relay |
-| Primary | HTTP | None | Combined sender |
-| Primary | HTTP | None | Individual sender |
-| Primary | HTTP | TCP (explicit) | Combined relay |
-| Primary | HTTP | UDP (explicit) | Combined relay |
-| Secondary | TCP | None | Individual hand to Primary |
-| Secondary | UDP | None | Individual hand to Primary |
-| Secondary | HTTP | None | Individual submission to Client |
-| Client | TCP | None | Combined receiver |
-| Client | UDP | None | Combined receiver |
-| Client | HTTP | None | Combined or individual server |
+Streaming needs no terminal input or hardware, has no receive deadline or batch
+stdout, and normally exits 0 on SIGINT/SIGTERM even when empty. Failures remain
+nonzero; restart begins empty. See [API](api.md#continuous-streaming) for snapshot,
+retry and polling semantics. Docker supplies this configuration via `/app/glove`;
+operators use [launcher.sh](../README.md#running-the-api). Readiness reports
+`HTTP Client listening on ADDRESS:PORT` to stderr.
 
-Local simulation is separate: no arguments, `mock`, or bare `primary`. There is
-no HTTP upstream relay or explicit TCP-to-UDP/UDP-to-TCP relay configuration.
-Primary and Secondary must represent opposite hands. Hand conflicts are runtime
-application validation failures, not something the CLI can detect across processes.
+There is no HTTP upstream relay or TCP-to-UDP/UDP-to-TCP relay configuration.
+Primary and Secondary must represent opposite hands; cross-process conflicts
+are runtime validation failures.
 
 ## Generic HTTP requests
 
@@ -166,20 +148,11 @@ application validation failures, not something the CLI can detect across process
 ./build/glove http post --host 127.0.0.1 --port 9000 --path /gloves --content-type application/json --body '{"role":"primary","hand":"right","index":0,"left":[1,0,0,0,0],"right":[0,0,0,0,1]}'
 ```
 
-These require an already listening server. The POST additionally requires a
-combined-mode session with unused index 0 and compatible mapping. Full schema
-and acceptance behavior belong in [api.md](api.md).
-
-Quote query paths and JSON so the shell passes one argument. `--body ''` and
-`--body '--example'` are accepted as body values; that does not make them valid
-glove JSON. GET rejects body/content-type options. The generic tool does not
-automatically JSON-encode bodies or choose their media type.
-
-On a complete HTTP response, stderr receives `HTTP <status>` plus newline and
-stdout receives body bytes unchanged, without an added newline. **The process
-exits 0 for complete 4xx/5xx responses too.** Inspect HTTP status separately.
-Argument, connection, timeout, and other request failures exit 1. Node senders
-have a different policy: any status other than 204 fails the node.
+Use a listening server and compatible mapping/mode; finite POST also needs an
+unused index. Quote JSON and query paths as one argument. GET rejects body and
+content-type. POST does not automatically encode JSON or select its media type.
+`--body ''` and option-like body text are CLI-valid, but may fail the API schema.
+The exit table below distinguishes complete HTTP errors from transport failures.
 
 ## Argument validation and exits
 
@@ -203,10 +176,11 @@ automatic recovery from unsupported combinations.
 | Network sender success | Empty | Empty | 0 |
 | TCP receiver success | Valid snapshots as received | Empty | 0 at clean EOF |
 | UDP receiver success | Five ordered snapshots | Empty | 0 |
-| HTTP Client success | Complete five-state batch once | Listening message | 0 after completed shutdown |
+| Finite HTTP Client success | Complete five-state batch once | Listening message | 0 after completed shutdown |
+| Streaming HTTP Client normal stop | Empty | Listening message | 0 on SIGINT/SIGTERM, including empty state |
 | Invalid arguments, connection/bind failure, timeout | May contain earlier output where applicable | Error diagnostic | 1 |
 | Node HTTP sender receives non-204 | Empty | Sample/destination error | 1 |
-| Generic HTTP complete response | Raw body, possibly empty | HTTP status | 0, including 4xx/5xx |
+| Generic HTTP complete response | Unchanged body bytes, no added newline | `HTTP <status>` and newline | 0, including 4xx/5xx |
 
 The graceful signal semantics above belong to HTTP Client. TCP/UDP do not have
 the same custom shutdown path; do not infer an exit-0 contract for interrupting
@@ -214,6 +188,7 @@ them. TCP may already have printed partial output before a later failure.
 
 ## Concise workflow examples
 
+These are finite desktop workflows (`--stream false` by default).
 Each block is a separate run using fresh processes. Execute each numbered
 terminal line in its own terminal, in order; wait for receivers to bind before
 starting senders. Do not paste a whole block into one terminal: listeners block.
@@ -221,8 +196,7 @@ Port 9000 belongs to Client, 9001 to relay Primary. HTTP readiness is announced
 on stderr; TCP/UDP do not print a readiness message. The explicit 30000 ms UDP
 budgets below allow time to start terminals and are not the pure UDP defaults.
 
-These are command reference examples. Detailed procedures, readiness checks,
-expected output, and negative cases are in [testing](testing.md).
+Readiness checks, expected output and negative cases are in [testing](testing.md#desktop-workflow-verification).
 
 ### Local
 
@@ -313,13 +287,7 @@ select `--stay-open false` before launch for automatic completion exit. Restart
 Client for each new run. The generic GET/POST examples above inspect or submit
 to the running server; avoid injecting duplicate samples into a workflow run.
 
-## Sources and related references
+## Sources
 
-Command authority: [parser](../src/cli/parser.cpp), [CLI declarations](../include/cli/parser.hpp),
-[main](../src/main.cpp), [Makefile](../Makefile), and [node defaults](../include/nodes/network.hpp).
-Execution behavior: [Primary](../src/nodes/primary.cpp), [Secondary](../src/nodes/secondary.cpp),
-[Client](../src/nodes/client.cpp), [mock fixtures](../src/mock.cpp), and
-[generic HTTP client](../src/transport/http/client.cpp).
-
-Existing references: [architecture](architecture.md), [protocols](protocols.md),
-[HTTP API](api.md), [testing](testing.md), and [integration](integration.md).
+[Parser](../src/cli/parser.cpp), [main](../src/main.cpp), [Makefile](../Makefile),
+[node defaults](../include/nodes/network.hpp), and [node architecture](architecture.md).

@@ -2,19 +2,17 @@
 
 #include <stdexcept>
 
-GlovePair::GlovePair(Glove leftGlove, Glove rightGlove)
-    : leftGlove(leftGlove),
-      rightGlove(rightGlove) {
+namespace glove {
 
-    if (leftGlove.getHand() != Hand::Left ||
-        rightGlove.getHand() != Hand::Right) {
-        throw std::invalid_argument(
-            "GlovePair requires left and right gloves");
+GlovePair::GlovePair(Glove leftGlove, Glove rightGlove)
+    : leftGlove(leftGlove), rightGlove(rightGlove) {
+
+    if (leftGlove.getHand() != Hand::Left || rightGlove.getHand() != Hand::Right) {
+        throw std::invalid_argument("GlovePair requires left and right gloves");
     }
 
     if (leftGlove.getRole() == rightGlove.getRole()) {
-        throw std::invalid_argument(
-            "GlovePair requires one Primary and one Secondary glove");
+        throw std::invalid_argument("GlovePair requires one Primary and one Secondary glove");
     }
 }
 
@@ -40,12 +38,11 @@ std::array<bool, PAIR_FINGER_COUNT> GlovePair::getState() const {
     return state;
 }
 
-void GlovePair::setLeftState(
-    const std::array<bool, FINGER_COUNT>& state) {
+void GlovePair::setLeftState(const std::array<bool, FINGER_COUNT>& state) {
     leftGlove.setState(state);
 }
 
-void GlovePair::setRightState(
-    const std::array<bool, FINGER_COUNT>& state) {
+void GlovePair::setRightState(const std::array<bool, FINGER_COUNT>& state) {
     rightGlove.setState(state);
 }
+} // namespace glove

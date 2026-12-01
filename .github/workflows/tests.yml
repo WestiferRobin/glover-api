@@ -33,3 +33,29 @@ jobs:
       - name: Run complete regression suite
         shell: bash
         run: make test
+
+  linux:
+    name: Linux regression and Docker qualification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install and report Linux tools
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ make python3 lsof curl git
+          uname -a
+          c++ --version
+          make --version
+          python3 --version
+          docker version
+      - name: Run complete regression suite including streaming
+        shell: bash
+        run: make test
+      - name: Qualify Docker deployment and installation
+        shell: bash
+        run: ./tests/deployment/qualify.sh
