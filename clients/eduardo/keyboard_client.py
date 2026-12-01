@@ -36,15 +36,18 @@ def askNiki(nikiPath, apiSpot, lastSeen, giveUpAfter):
     try:
         nikitaRun = subprocess.run(
             [nikiPath, "--IP", apiSpot, "--Latest-Index", str(lastSeen)],  # Send API adress and last index (from md)
-            stdin=subprocess.DEVNULL, capture_output=True,  # Dont read keyboard input, just save CLI output
-            encoding="utf-8", timeout=giveUpAfter,  # Read text, timeout so prgram doesnt wait forever
+            stdin=subprocess.DEVNULL, capture_output=True,  # just save CLI output
+            encoding="utf-8", timeout=giveUpAfter,  # Read text --> timeout program
         )
     except subprocess.TimeoutExpired as oops:
         raise RuntimeError(f"Detector timed out after {giveUpAfter:g}s") from oops
+
     except (OSError, UnicodeError) as oops:
         raise RuntimeError(f"Could not run/read detector: {oops}") from oops
+
     if nikitaRun.returncode != 0:  # if not 0, CLI failed
         raise RuntimeError(f"Detector exited {nikitaRun.returncode}: {nikitaRun.stderr.strip()}")
+
     if nikitaRun.stderr:  # Keep errors seperate from text we type
         print(f"Detector: {nikitaRun.stderr.rstrip()}", file=sys.stderr)
     return splitReply(nikitaRun.stdout)
@@ -54,9 +57,9 @@ def askNiki(nikiPath, apiSpot, lastSeen, giveUpAfter):
 def keepChecking(nikiPath, apiSpot, sendWords, waitTime=0.1, giveUpAfter=5.0, stopAfter=None):
     lastSeen = 5  # Start at 5, havent processed anything yet (md)
     callsMade = 0
-    while stopAfter is None or callsMade < stopAfter:  # Keep checking till Ctrl-C, unless we set a limit
+    while stopAfter is None or callsMade < stopAfter:
         newStuff = askNiki(nikiPath, apiSpot, lastSeen, giveUpAfter)
-        if newStuff is not None:  # if NULL, dont type anything
+        if newStuff is not None:
             thisIndex, wordsOut = newStuff
             if thisIndex != lastSeen:  # Skip same index so we dont type it twice
                 sendWords(wordsOut)
@@ -99,7 +102,8 @@ def startClient(launchWords=None):
     # Handle SIGTERM same as Ctrl-C
     def stopClient(signalNumber, currentFrame):
         raise KeyboardInterrupt
-    oldStop = signal.signal(signal.SIGTERM, stopClient)  # Save old handler, put it back after
+    oldStop = signal.signal(signal.SIGTERM, stopClient)  # Save old handler--> put it back after
+
     try:
         if launchStuff.typeWords:
             sendWords = getKeyboardBuddy()
@@ -108,6 +112,7 @@ def startClient(launchWords=None):
         else:
             sendWords = lambda wordsOut: print(repr(wordsOut), flush=True)  #Ex: ' ' shows 1 space in preview
         keepChecking(launchStuff.detector, launchStuff.api, sendWords, launchStuff.interval, launchStuff.timeout, launchStuff.stopAfter)
+
     except KeyboardInterrupt:
         print("Stopped.", file=sys.stderr)
         return 0
