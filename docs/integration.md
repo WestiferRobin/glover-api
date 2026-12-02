@@ -15,7 +15,8 @@ components to that implemented interface. [API](api.md) owns the schemas;
 
 Secondary ESP32 → Primary ESP32 → combined HTTP POST → Glover API on the host's
 port 8000 → HTTP GET → Nikita's recognition → Eduardo's keyboard component.
-The recognition-to-keyboard interface is separate and still needs agreement.
+The recognition-to-keyboard interface uses the chord-detect CLI.
+Initial software integration with the keyboard client has been verified through dry-run testing.
 Physical integration has not been verified. The API implements storage and retrieval, not acquisition,
 calibration, recognition, or keyboard events.
 
@@ -115,17 +116,38 @@ a snapshot and neither acknowledges nor consumes it. Multiple POSTs between
 polls can hide intermediate transitions. Repeated GETs can return the same state.
 No exactly-once delivery or delivery of every finger transition is promised.
 
-**Unconfirmed consumer assumption:** latest-state polling is sufficient for
-recognition. Nikita must confirm polling cadence and acceptable missed states,
-then define chord timing, debounce, releases, held-state repetition, unknown
-chords, and output behavior. No recognition callback or execution engine exists
-in Glover API; polling is the supplied external interface.
+**Confirmed recognition approach:** Skyler approved latest-state polling
+and confirmed that missing intermediate states is acceptable. The hardware
+synchronization index is intended to update only when the glove state changes.
+
+The recognition CLI compares the index returned by the HTTP API with
+the latest index supplied by the keyboard client. Matching indices return
+`NULL`, preventing repeated output for an unchanged state.
+
+The production CLI uses index-based repetition prevention rather than
+persistent time-based debounce. The standalone chord processor retains
+time-based debounce for independent testing.
+
+Build and run the recognition executable:
+
+```bash
+make recognition
+./build/chord-detect --IP http://127.0.0.1:8000 --Latest-Index 5
+```
+
+Recognized chords return the synchronization index followed by one
+separator space and the recognized text. Empty states, duplicate indices,
+and unrecognized chords return `NULL`.
+
+See [CLI documentation](cli.md#chord-recognition-cli) and
+[testing](testing.md#chord-recognition-testing) for usage and verification.
 
 ### Documented dictionary
 
-The original project README recorded an agreed dictionary of 20 words and one space. This is a
-repository documentation artifact, not executed recognition code. Preserve its
-entries while confirming who owns its production representation and updates.
+The original project README recorded an agreed dictionary of 20 words
+and one literal space. The runtime recognition implementation is located
+in `src/recognition/chord_detector.cpp`.
+
 Compact bit strings below are dictionary notation, not TCP/UDP payload syntax.
 
 | Physical ten-finger pattern | Documented result |
@@ -152,9 +174,12 @@ Compact bit strings below are dictionary notation, not TCP/UDP payload syntax.
 | 1100110000 | now |
 | 1111111111 | One literal space |
 
-All-zero has no documented mapping. This does not establish runtime handling
-for unknown chords, releases, repeated states, or separators between words.
-Dictionary maintenance ownership is UNKNOWN; Nikita and the team must confirm it.
+All-zero and unrecognized finger combinations return `NULL`.
+Repeated synchronization indices also return `NULL`.
+Recognized words are returned without automatic word separators.
+The all-one pattern produces one literal space.
+
+Dictionary maintenance ownership remains subject to team confirmation.
 This table is the canonical documentation of those mappings.
 
 ## Eduardo — keyboard output
@@ -165,9 +190,28 @@ There is no recognized-word or keyboard-event HTTP endpoint. The API does not
 inject keyboard events. Finite Client prints state batches; streaming Client
 exposes snapshots without per-sample stdout.
 
-Text versus symbols/key events, encoding, destination, separators, special keys,
-repetition prevention, error reporting, and OS permissions/support remain team
-decisions. Docker and desktop transport tests do not verify keyboard behavior.
+The keyboard client invokes the recognition executable with the HTTP API
+address and the previously processed synchronization index.
+
+The recognition CLI returns either `NULL` or an index followed by one
+separator space and the recognized text.
+
+Example output:
+
+```text
+0 I
+1 you
+2 we
+3 that
+```
+
+A recognized space at index 4 produces the exact bytes `34 20 20 0a`.
+Quotation marks are not included in the production CLI output.
+
+Initial dry-run testing confirmed that the keyboard client can receive
+recognized text from the recognition executable. Complete keyboard
+behavior, OS permissions, error handling, and physical hardware
+integration require further verification.
 
 ### Provisional decoded-results example
 
@@ -185,9 +229,9 @@ This file is not read by the running application and is not Client stdout. Its
 provisional convention is five UTF-8 records: remove outer quotes and line
 endings, preserve the interior, and add no separators. The last record contains
 one literal space. Concatenation gives `Iyouwethat `, including the trailing
-space. There are no escapes or embedded quotes. This is a standalone downstream
-example for independent development, not an implemented keyboard contract.
-Nikita and Eduardo must confirm its replacement or production interpretation.
+space. There are no escapes or embedded quotes. This is a historical standalone
+example for independent development. The production recognition CLI uses indexed,
+unquoted text output instead of this quoted-record format.
 
 ## Wesley — API and deployment
 
@@ -208,7 +252,9 @@ Use the [README smoke sequence](../README.md#http-api) on a fresh server without
 another producer. Then connect the Primary ESP32 through the LAN endpoint and
 inspect known physical activations before connecting recognition. If changing
 Primary's hand from the mock example, stop/relaunch first to reset mapping.
-Physical and downstream integration remain unverified.
+HTTP API-to-recognition integration has passed six automated integration
+tests. Initial recognition-to-keyboard dry-run testing has also succeeded.
+Physical hardware and complete end-to-end keyboard verification remain pending.
 
 ## Integration readiness and remaining decisions
 
@@ -217,11 +263,12 @@ Physical and downstream integration remain unverified.
 | API deployment | Combined streaming on HTTP port 8000; Docker/Linux ARM64 qualified | Publication and final hosted CI; physical LAN connectivity |
 | Sensors (Skyler) | Logical binary destination and physical ordering | Raw readings, calibration, cadence, invalid/missing readings |
 | Communication (Esteban) | Primary combined POST; modulo-five reuse | Actual firmware behavior, one outstanding POST, retries/reconnects, hand synchronization |
-| Recognition (Nikita) | Combined snapshot GET and dictionary documentation | Polling sufficiency, timing, missed transitions, runtime dictionary ownership |
-| Keyboard (Eduardo) | Separate recognition-to-output boundary | Output representation, OS integration, permissions, repetition/error semantics |
+| Recognition (Nikita) | Runtime chord dictionary, HTTP recognition CLI, index-based repetition prevention, 21 passing recognition tests | Physical hardware verification, polling cadence, dictionary maintenance ownership |
+| Keyboard (Eduardo) | Indexed recognition output and initial keyboard client dry-run verification | Complete keyboard integration, OS permissions, and error handling |
 | Shared changes (Wesley and affected owners) | Canonical docs and regression suite | Review of interface changes and final hardware acceptance |
 
 The production HTTP topology and rollover requirement are selected by Skyler's
-specification. Exceptional ordering and downstream polling sufficiency remain
-provisional, not approved merely because tests verify their implementation.
+specification. Skyler approved latest-state polling and acceptable missed intermediate
+states. Actual hardware index behavior, polling cadence, and exceptional
+ordering still require verification.
 Desktop individual HTTP and finite TCP/UDP workflows retain their own lifecycle.
